@@ -23,6 +23,8 @@
     "db:studio": "pnpm --filter @support-system/db db:studio",
     "kb:lint": "pnpm --filter support-api kb:lint",
     "kb:sync": "pnpm --filter support-api kb:sync",
+    "kb:index": "pnpm --filter support-api kb:index",
+    "kb:eval": "pnpm --filter support-api kb:eval",
     "clean": "pnpm -r --if-present clean"
   },
   "devDependencies": {

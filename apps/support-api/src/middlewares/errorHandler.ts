@@ -10,7 +10,6 @@ import {
 } from '@support-system/result';
 import appLogger from '@/utils/logger.js';
 import config from '@/config/environment.js';
-import { deleteFilePathBestEffort } from '@/utils/storage.js';
 
 interface BodyParserLikeError {
   type?: string;
@@ -45,32 +44,14 @@ function safeServerMessage(code: string): string {
   }
 }
 
-const errorHandler = (
-  err: unknown,
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => {
-  // Never leave orphan uploaded files on disk when a request fails validation/auth/DB.
-  if (req.file?.path) {
-    void deleteFilePathBestEffort(req.file.path);
-  }
-
-  if (res.headersSent) {
-    next(err);
-    return;
-  }
-
+/**
+ * What a client may be told about an error. It records the error on the request
+ * log too, so a streamed response reports failures the same way as a plain one.
+ */
+export function describeError(err: unknown) {
   const normalized = normalizeError(err);
   const payload = toLogPayload(normalized);
   const status = httpStatusOf(normalized);
-
-  if (
-    normalized instanceof RateLimitedError &&
-    normalized.retryAfterSeconds !== undefined
-  ) {
-    res.setHeader('Retry-After', String(normalized.retryAfterSeconds));
-  }
 
   appLogger.current().error(normalized).status(status);
 
@@ -86,8 +67,12 @@ const errorHandler = (
       ? normalized.issues
       : undefined;
 
-  res.status(status).json({
-    success: false,
+  return {
+    status,
+    retryAfterSeconds:
+      normalized instanceof RateLimitedError
+        ? normalized.retryAfterSeconds
+        : undefined,
     error: {
       code: payload.code,
       message,
@@ -98,7 +83,25 @@ const errorHandler = (
         ? { stack: payload.cause.stack }
         : {}),
     },
-  });
+  };
+}
+
+const errorHandler = (
+  err: unknown,
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
+  const { status, retryAfterSeconds, error } = describeError(err);
+  if (retryAfterSeconds !== undefined) {
+    res.setHeader('Retry-After', String(retryAfterSeconds));
+  }
+  res.status(status).json({ success: false, error });
 };
 
 export default errorHandler;

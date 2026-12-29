@@ -1,37 +1,54 @@
-import { Button } from './Button';
+import { Link } from '@tanstack/react-router';
+import type { PaginationMeta } from '@support-system/contracts';
 import { cn } from '@/lib/cn';
+import { buttonClass } from './Button';
 
 function pageWindow(page: number, total: number): Array<number | 'gap'> {
   if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
-  const pages = new Set([1, total, page, page - 1, page + 1]);
-  const sorted = [...pages]
+  const pages = [...new Set([1, page - 1, page, page + 1, total])]
     .filter((p) => p >= 1 && p <= total)
-    .sort((a, b) => a - b);
-  const out: Array<number | 'gap'> = [];
-  sorted.forEach((p, i) => {
-    const prev = sorted[i - 1];
-    if (prev !== undefined && p - prev > 1) out.push('gap');
-    out.push(p);
+    .toSorted((a, b) => a - b);
+  return pages.flatMap((p, i) => {
+    const previous = pages[i - 1];
+    return previous !== undefined && p - previous > 1 ? ['gap', p] : [p];
   });
-  return out;
 }
 
-export function Pagination({
+/** Each page is a real link, so hovering it preloads that page's tickets. */
+function PageLink({
   page,
-  limit,
-  total,
-  totalPages,
-  onPage,
+  disabled,
+  label,
+  className,
+  current,
+  children,
 }: {
   page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  onPage: (page: number) => void;
+  disabled?: boolean;
+  label?: string;
+  className: string;
+  current?: boolean;
+  children: React.ReactNode;
 }) {
+  return (
+    <Link
+      to="."
+      search={(prev) => ({ ...prev, page })}
+      disabled={disabled}
+      aria-label={label}
+      aria-current={current ? 'page' : undefined}
+      className={cn(className, disabled && 'opacity-60')}
+    >
+      {children}
+    </Link>
+  );
+}
+
+export function Pagination({ page, limit, total, totalPages }: PaginationMeta) {
   if (total === 0) return null;
   const from = (page - 1) * limit + 1;
   const to = Math.min(page * limit, total);
+  const step = buttonClass('secondary', 'sm');
 
   return (
     <nav
@@ -42,14 +59,9 @@ export function Pagination({
         Showing {from} to {to} of {total}
       </p>
       <div className="flex items-center gap-1">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={page <= 1}
-          onClick={() => onPage(page - 1)}
-        >
+        <PageLink page={page - 1} disabled={page <= 1} className={step}>
           Previous
-        </Button>
+        </PageLink>
         <ul className="hidden items-center gap-1 sm:flex">
           {pageWindow(page, totalPages).map((p, i) =>
             p === 'gap' ? (
@@ -62,32 +74,30 @@ export function Pagination({
               </li>
             ) : (
               <li key={p}>
-                <button
-                  type="button"
-                  onClick={() => onPage(p)}
-                  aria-current={p === page ? 'page' : undefined}
-                  aria-label={`Page ${p}`}
+                <PageLink
+                  page={p}
+                  label={`Page ${p}`}
+                  current={p === page}
                   className={cn(
-                    'size-9 border-2 text-xs font-bold',
+                    'inline-flex size-9 items-center justify-center border-2 text-xs font-bold',
                     p === page
                       ? 'border-ink bg-accent'
                       : 'border-transparent hover:border-ink hover:bg-sheet',
                   )}
                 >
                   {p}
-                </button>
+                </PageLink>
               </li>
             ),
           )}
         </ul>
-        <Button
-          size="sm"
-          variant="secondary"
+        <PageLink
+          page={page + 1}
           disabled={page >= totalPages}
-          onClick={() => onPage(page + 1)}
+          className={step}
         >
           Next
-        </Button>
+        </PageLink>
       </div>
     </nav>
   );

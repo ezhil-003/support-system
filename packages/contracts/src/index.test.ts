@@ -10,6 +10,8 @@ import {
   jsonRequestHeadersSchema,
   authenticatedHeadersSchema,
   paginationQuerySchema,
+  createAttachmentUploadTokenRequestSchema,
+  createTicketRequestSchema,
 } from './index.js';
 
 describe('@support-system/contracts', () => {
@@ -106,5 +108,44 @@ describe('@support-system/contracts', () => {
         authorization: 'Basic abc',
       }).success,
     ).toBe(false);
+  });
+
+  it('validates attachment upload-token requests and optional blob attachment refs on ticket create', () => {
+    expect(
+      createAttachmentUploadTokenRequestSchema.safeParse({
+        filename: 'receipt.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 1024,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      createAttachmentUploadTokenRequestSchema.safeParse({
+        filename: 'receipt.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 0,
+      }).success,
+    ).toBe(false);
+
+    const withBlob = createTicketRequestSchema.safeParse({
+      subject: 'Cannot download invoice',
+      description: 'Clicking the invoice button returns an empty page.',
+      attachment: {
+        pathname: 'tickets/user-1/file.pdf',
+        originalName: 'invoice.pdf',
+      },
+    });
+    expect(withBlob.success).toBe(true);
+
+    const withExtraBlobField = createTicketRequestSchema.safeParse({
+      subject: 'Cannot download invoice',
+      description: 'Clicking the invoice button returns an empty page.',
+      attachment: {
+        pathname: 'tickets/user-1/file.pdf',
+        originalName: 'invoice.pdf',
+        sizeBytes: 999,
+      },
+    });
+    expect(withExtraBlobField.success).toBe(false);
   });
 });

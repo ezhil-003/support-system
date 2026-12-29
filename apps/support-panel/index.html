@@ -3,10 +3,36 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Support Portal</title>
+    <title>%APP_NAME%</title>
+    <!-- Crawlers and link previews read this file without running the app. -->
+    <meta
+      name="description"
+      content="The PulseHook help desk. Customers raise tickets and follow every reply. Agents sort, assign and answer them. AI suggests, a person decides and sends."
+    />
+    <meta name="theme-color" content="#e3ddd8" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="%APP_NAME%" />
+    <meta
+      property="og:title"
+      content="Every support reply is sent by a person"
+    />
+    <meta
+      property="og:description"
+      content="Customers raise tickets and follow every reply. Agents sort, assign and answer them. AI suggests, a person decides and sends."
+    />
+    <meta property="og:image" content="%SITE_URL%/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Every support reply is sent by a person, next to an example ticket"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <div id="app"></div>
+    <noscript>This app needs JavaScript to run.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

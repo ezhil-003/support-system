@@ -1,12 +1,20 @@
 import type { NextFunction, Request, Response } from 'express';
-import { rateLimit, type RateLimitRequestHandler } from 'express-rate-limit';
+import {
+  rateLimit,
+  type RateLimitInfo,
+  type RateLimitRequestHandler,
+} from 'express-rate-limit';
 import { AppErrors } from '@support-system/result';
 import { Constants } from '@/config/constants.js';
 import config from '@/config/environment.js';
 
 function createRateLimitHandler(windowMs: number) {
-  return (_req: Request, _res: Response, next: NextFunction): void => {
-    const retryAfterSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const { rateLimit: info } = req as { rateLimit?: RateLimitInfo };
+    const resetMs = info?.resetTime
+      ? info.resetTime.getTime() - Date.now()
+      : windowMs;
+    const retryAfterSeconds = Math.max(1, Math.ceil(resetMs / 1000));
     next(
       AppErrors.rateLimited('Too many requests, please try again later', {
         retryAfterSeconds,

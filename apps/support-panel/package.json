@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "vite dev --port 3000",
     "generate-routes": "tsr generate",
-    "build": "vite build",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -26,6 +26,7 @@
     "@tanstack/react-table": "^9.3.8",
     "@tanstack/redact": "^0.5.1",
     "@tanstack/router-core": "1.173.1",
+    "@vercel/blob": "catalog:",
     "ky": "^2.3.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

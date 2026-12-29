@@ -6,6 +6,9 @@ import {
   type PaginationMeta,
 } from '@support-system/contracts';
 import { AppErrors } from '@support-system/result';
+import { Constants } from '@/config/constants.js';
+import type { Replayable } from '@/utils/idempotency.js';
+import appLogger from '@/utils/logger.js';
 
 export function sendValidated<T extends z.ZodType>(
   res: Response,
@@ -29,6 +32,19 @@ export function sendValidated<T extends z.ZodType>(
   }
 
   res.status(status).json(parsed.data);
+}
+
+/** 201 for a write that may be the replay of an earlier identical request. */
+export function sendCreated<T extends z.ZodType>(
+  res: Response,
+  dataSchema: T,
+  result: Replayable<z.input<T>>,
+): void {
+  if (result.replayed) {
+    appLogger.current().set('idempotent_replay', true);
+    res.setHeader('Idempotency-Replayed', 'true');
+  }
+  sendValidated(res, Constants.HTTP_STATUS.CREATED, dataSchema, result.data);
 }
 
 export function sendValidatedPaginated<T extends z.ZodType>(

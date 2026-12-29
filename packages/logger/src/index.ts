@@ -8,8 +8,15 @@ import {
 } from '@support-system/result';
 import pino, { type DestinationStream, type Logger as PinoLogger } from 'pino';
 
-export type LogLevel = 'info' | 'error';
-export type EventOutcome = 'success' | 'error';
+export type LogLevel = 'info' | 'warn' | 'error';
+export type EventOutcome = 'success' | 'error' | 'aborted';
+
+/** nginx's code for "the client closed the connection first". */
+const CLIENT_CLOSED_REQUEST = 499;
+/** Client-supplied ids end up in logs, so only a plain short token is kept. */
+const SAFE_REQUEST_ID = /^[\w.:-]{1,64}$/;
+const UUID_IN_PATH =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 export interface OtelResourceContext {
   serviceName: string;
@@ -171,6 +178,15 @@ let singletonConfig: LoggerConfig = {
 };
 let singletonPino: PinoLogger = createPinoInstance(singletonConfig);
 
+/** `error` means "our fault": a 4xx is worth seeing but must not page anyone. */
+function levelFor(event: Record<string, unknown>): LogLevel {
+  const status = event.status_code;
+  if (typeof status === 'number' && status >= 400) {
+    return status >= 500 ? 'error' : 'warn';
+  }
+  return event.outcome === 'error' ? 'error' : 'info';
+}
+
 export class WideEventBuilder {
   private readonly startTimeMs: number;
   private readonly fields: Record<string, unknown>;
@@ -195,7 +211,11 @@ export class WideEventBuilder {
     if (ctx.id !== undefined) this.fields.request_id = ctx.id;
     if (ctx.method !== undefined)
       this.fields['http.request.method'] = ctx.method;
-    if (ctx.path !== undefined) this.fields['url.path'] = ctx.path;
+    if (ctx.path !== undefined) {
+      this.fields['url.path'] = ctx.path;
+      // Same value for every ticket, so events can be grouped by endpoint.
+      this.fields['http.route'] = ctx.path.replace(UUID_IN_PATH, ':id');
+    }
     if (ctx.userAgent !== undefined) {
       this.fields['user_agent.original'] = ctx.userAgent;
     }
@@ -226,6 +246,25 @@ export class WideEventBuilder {
         : {};
     this.fields[domain] = { ...existing, ...data };
     return this;
+  }
+
+  /** Adds to numeric fields, for work that happens several times per event. */
+  increment(domain: string, deltas: Record<string, number>): this {
+    const existing = (this.fields[domain] ?? {}) as Record<string, unknown>;
+    const totals = Object.fromEntries(
+      Object.entries(deltas).map(([key, delta]) => {
+        const current = existing[key];
+        const total = (typeof current === 'number' ? current : 0) + delta;
+        return [key, Math.round(total * 10) / 10];
+      }),
+    );
+    return this.business(domain, totals);
+  }
+
+  /** Id of the request this event belongs to, to pass on to background work. */
+  requestId(): string | undefined {
+    const id = this.fields.request_id;
+    return typeof id === 'string' ? id : undefined;
   }
 
   flags(featureFlags: Record<string, boolean | string | number>): this {
@@ -262,6 +301,14 @@ export class WideEventBuilder {
     return this;
   }
 
+  /** The client went away before the response was sent. */
+  aborted(): this {
+    this.fields.outcome = 'aborted';
+    this.fields.status_code = CLIENT_CLOSED_REQUEST;
+    this.fields['http.response.status_code'] = CLIENT_CLOSED_REQUEST;
+    return this;
+  }
+
   error(err: unknown): this {
     const payload: StructuredErrorLog = toLogPayload(err);
     this.fields.error = payload;
@@ -286,18 +333,7 @@ export class WideEventBuilder {
     this.emitted = true;
 
     const payload = this.build();
-    const resolvedLevel: LogLevel =
-      level ??
-      (payload.outcome === 'error' ||
-      (typeof payload.status_code === 'number' && payload.status_code >= 500)
-        ? 'error'
-        : 'info');
-
-    if (resolvedLevel === 'error') {
-      this.pinoInstance.error(payload);
-    } else {
-      this.pinoInstance.info(payload);
-    }
+    this.pinoInstance[level ?? levelFor(payload)](payload);
   }
 }
 
@@ -375,8 +411,11 @@ export class LoggerFacade {
     ).toLowerCase();
 
     return (req, res, next) => {
+      const suppliedId = getHeaderValue(req.headers, requestIdHeader);
       const requestId =
-        getHeaderValue(req.headers, requestIdHeader) ?? randomUUID();
+        suppliedId && SAFE_REQUEST_ID.test(suppliedId)
+          ? suppliedId
+          : randomUUID();
 
       res.setHeader('x-request-id', requestId);
 
@@ -388,13 +427,10 @@ export class LoggerFacade {
         ip: req.ip,
       });
 
-      const finalize = () => {
-        wideEvent.status(res.statusCode);
-        wideEvent.emit();
-      };
-
-      res.on('finish', finalize);
-      res.on('close', finalize);
+      // 'close' always follows 'finish'; on its own it means the client left.
+      // emit() only works once, so the later call is a no-op.
+      res.on('finish', () => wideEvent.status(res.statusCode).emit());
+      res.on('close', () => wideEvent.aborted().emit());
 
       wideEventStorage.run(wideEvent, () => {
         next();

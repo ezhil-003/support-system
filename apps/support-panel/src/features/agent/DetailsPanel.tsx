@@ -5,14 +5,15 @@ import {
   agentTicketStatusSchema,
   ticketCategorySchema,
   ticketPrioritySchema,
-  type AgentUpdateTicketRequest,
   type TicketDetailDto,
 } from '@support-system/contracts';
+import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Field } from '@/components/ui/Field';
 import { Select } from '@/components/ui/Select';
 import { toast } from '@/components/ui/toast-store';
-import { agentsQuery, useUpdateTicket } from '@/features/tickets/queries';
+import { assigneeSuggestionsQuery } from '@/features/insights/queries';
+import { agentsQuery, useAgentUpdateTicket } from '@/features/tickets/queries';
 import { userMessage } from '@/lib/api/errors';
 import { CATEGORY_LABEL, PRIORITY_LABEL, STATUS_LABEL } from '@/lib/constants';
 import { formatDateTime } from '@/lib/format';
@@ -21,18 +22,22 @@ const AGENT_STATUSES = agentTicketStatusSchema.options;
 
 /** Status, priority, category and assignee. Each change is one PUT. */
 export function DetailsPanel({ ticket }: { ticket: TicketDetailDto }) {
-  const update = useUpdateTicket(ticket.id);
+  const update = useAgentUpdateTicket(ticket.id);
   const agents = useQuery(agentsQuery());
+  // A proposal: the agent still chooses.
+  const suggestions = useQuery({
+    ...assigneeSuggestionsQuery(ticket.id),
+    enabled: !ticket.assignedAgent,
+  });
+  const suggested = ticket.assignedAgent ? undefined : suggestions.data?.[0];
 
-  function save(patch: AgentUpdateTicketRequest, success: string) {
+  function save(patch: Parameters<typeof update.mutate>[0], success: string) {
     update.mutate(patch, {
       onSuccess: () => toast.success(success),
       onError: (error) =>
         toast.error(userMessage(error, "We couldn't save that change.")),
     });
   }
-
-  const busy = update.isPending;
 
   return (
     <Card>
@@ -42,7 +47,6 @@ export function DetailsPanel({ ticket }: { ticket: TicketDetailDto }) {
           {(control) => (
             <Select
               {...control}
-              disabled={busy}
               value={ticket.status}
               onChange={(e) => {
                 const status = agentTicketStatusSchema.safeParse(
@@ -69,7 +73,6 @@ export function DetailsPanel({ ticket }: { ticket: TicketDetailDto }) {
           {(control) => (
             <Select
               {...control}
-              disabled={busy}
               value={ticket.priority}
               onChange={(e) => {
                 const priority = ticketPrioritySchema.safeParse(e.target.value);
@@ -89,7 +92,6 @@ export function DetailsPanel({ ticket }: { ticket: TicketDetailDto }) {
           {(control) => (
             <Select
               {...control}
-              disabled={busy}
               value={ticket.category}
               onChange={(e) => {
                 const category = ticketCategorySchema.safeParse(e.target.value);
@@ -116,7 +118,7 @@ export function DetailsPanel({ ticket }: { ticket: TicketDetailDto }) {
           {(control) => (
             <Select
               {...control}
-              disabled={busy || agents.isPending || agents.isError}
+              disabled={agents.isPending || agents.isError}
               value={ticket.assignedAgent?.id ?? ''}
               onChange={(e) =>
                 save(
@@ -134,6 +136,23 @@ export function DetailsPanel({ ticket }: { ticket: TicketDetailDto }) {
             </Select>
           )}
         </Field>
+        {suggested ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-ink-soft">
+              Suggested: {suggested.name} ({suggested.openTickets} open)
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={update.isPending}
+              onClick={() =>
+                save({ assignedAgentId: suggested.id }, 'Ticket assigned')
+              }
+            >
+              Assign
+            </Button>
+          </div>
+        ) : null}
         <dl className="space-y-1 border-t border-line pt-3 text-xs text-ink-soft">
           <div className="flex justify-between gap-3">
             <dt>Created</dt>

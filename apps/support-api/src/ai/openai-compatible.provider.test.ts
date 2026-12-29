@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider.js';
 
 const SCHEMA = {
@@ -148,5 +149,52 @@ describe('OpenAiCompatibleProvider', () => {
     });
 
     expect(result.isErr() && result.error.message).toContain('too long');
+  });
+
+  it('runs lookups between rounds and forces the answer when they run out', async () => {
+    const callTool = (name: string, args: string) =>
+      completion({
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          { id: 'c1', type: 'function', function: { name, arguments: args } },
+        ],
+      });
+    let round = 0;
+    const { provider, requests } = providerWith(() => {
+      round += 1;
+      return round <= 2
+        ? callTool('find', '{"q":"x"}')
+        : callTool('submit_classification', '{"category":"billing"}');
+    });
+    const seen: unknown[] = [];
+
+    const result = await provider.completeJson({
+      ...jsonRequest,
+      maxToolSteps: 2,
+      tools: {
+        find: {
+          description: 'Find things',
+          inputSchema: z.strictObject({ q: z.string() }),
+          execute: (input) => {
+            seen.push(input);
+            return Promise.resolve({ found: 'needle' });
+          },
+        },
+      },
+    });
+
+    expect(result.isOk() && result.value.value).toEqual({
+      category: 'billing',
+    });
+    expect(seen).toEqual([{ q: 'x' }, { q: 'x' }]);
+    expect(requests.map((r) => r.tool_choice)).toEqual([
+      'required',
+      'required',
+      { type: 'function', function: { name: 'submit_classification' } },
+    ]);
+    expect(JSON.stringify(requests[1])).toContain('needle');
+    // Tokens of every round are counted, not only the last one.
+    expect(result.isOk() && result.value.usage.inputTokens).toBe(30);
   });
 });

@@ -7,9 +7,35 @@ import {
 import {
   ticketCategorySchema,
   ticketPrioritySchema,
+  ticketSentimentSchema,
   ticketStatusSchema,
   userRoleSchema,
 } from './enums.js';
+
+export const blobAccessSchema = z.enum(['private', 'public']);
+
+export const ticketAttachmentInputSchema = z.strictObject({
+  pathname: z.string().trim().min(1).max(255),
+  originalName: z.string().trim().min(1).max(255),
+});
+
+export const createAttachmentUploadTokenRequestSchema = z.strictObject({
+  filename: z.string().trim().min(1, 'Filename is required').max(255),
+  mimeType: z.string().trim().min(1, 'Content type is required').max(100),
+  sizeBytes: z
+    .number()
+    .int('File size must be an integer')
+    .positive('File cannot be empty'),
+});
+
+export const createAttachmentUploadTokenResponseDataSchema = z.strictObject({
+  clientToken: z.string().min(1),
+  pathname: z.string().min(1).max(255),
+  access: blobAccessSchema,
+  contentType: z.string().min(1).max(100),
+  maxBytes: z.number().int().positive(),
+  expiresAt: isoDateTimeSchema,
+});
 
 export const createTicketRequestSchema = z.strictObject({
   subject: z
@@ -24,6 +50,7 @@ export const createTicketRequestSchema = z.strictObject({
     .max(5000, 'Description must be at most 5000 characters'),
   category: ticketCategorySchema.default('general'),
   priority: ticketPrioritySchema.default('medium'),
+  attachment: ticketAttachmentInputSchema.optional(),
 });
 
 export const customerUpdateTicketSchema = z
@@ -58,6 +85,8 @@ export const agentUpdateTicketSchema = z
     priority: ticketPrioritySchema.optional(),
     category: ticketCategorySchema.optional(),
     assignedAgentId: uuidSchema.nullable().optional(),
+    /** `version` of the ticket the agent was looking at; stale ones get a 409. */
+    expectedVersion: z.number().int().positive().optional(),
   })
   .refine(
     (data) =>
@@ -110,6 +139,7 @@ export const ticketAiAnalysisDtoSchema = z.strictObject({
   priority: ticketPrioritySchema,
   summary: z.string(),
   suggestedResolution: z.string(),
+  sentiment: ticketSentimentSchema.nullable().optional(),
   model: z.string(),
   createdAt: isoDateTimeSchema,
 });
@@ -160,6 +190,8 @@ export const ticketDetailDtoSchema = z.strictObject({
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema,
   messages: z.array(messageDtoSchema),
+  /** Agents only. */
+  version: z.number().int().positive().optional(),
 });
 
 export const ticketResponseDataSchema = z.strictObject({
@@ -182,6 +214,14 @@ export const agentListItemDtoSchema = z.strictObject({
 
 export const agentsListResponseDataSchema = z.array(agentListItemDtoSchema);
 
+export type BlobAccess = z.infer<typeof blobAccessSchema>;
+export type TicketAttachmentInput = z.infer<typeof ticketAttachmentInputSchema>;
+export type CreateAttachmentUploadTokenRequest = z.infer<
+  typeof createAttachmentUploadTokenRequestSchema
+>;
+export type CreateAttachmentUploadTokenResponseData = z.infer<
+  typeof createAttachmentUploadTokenResponseDataSchema
+>;
 export type CreateTicketRequest = z.infer<typeof createTicketRequestSchema>;
 export type CustomerUpdateTicketRequest = z.infer<
   typeof customerUpdateTicketSchema

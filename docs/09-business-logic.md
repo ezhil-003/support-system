@@ -43,10 +43,11 @@ Rules:
      An **internal note** does none of that.
 6. A customer message on a `resolved` ticket sets status `open` and clears `resolved_at`.
 7. Entering `resolved` sets `resolved_at = now()`; leaving it clears `resolved_at`.
-8. Any ticket change or new message sets `updated_at = now()`.
+8. Any ticket change or new **public** message sets `updated_at = now()` and adds 1 to `version`. An internal note changes neither: the customer would see that "something" happened.
+   - An agent update may name the version it was based on (`expectedVersion`); if the ticket moved on, it is refused with `409` and nothing is written.
 9. `assignedAgentId` must reference an existing user whose role is `agent`; otherwise `400` (`field: assignedAgentId`).
 10. Multi-row effects (message insert + ticket update; ticket + attachment) happen in **one transaction**.
-11. Deleting a ticket cascades to messages, attachments (DB) and removes files from disk (service, best-effort).
+11. Deleting a ticket cascades to messages, attachments (DB) and removes files from Vercel Blob (service, best-effort).
 
 ## 3. Permission matrix (authoritative)
 
@@ -95,8 +96,8 @@ Client messages (examples): "Full name is required", "Enter a valid email addres
 
 - **Stats** (`GET /tickets/stats`): one grouped query `SELECT status, count(*) FROM tickets GROUP BY status`; `total` = sum. Always global (not affected by list filters). Zero-fill missing statuses.
 - **List filters** combine with AND. `assignedTo=me` → `assigned_agent_id = actor.id`; `unassigned` → `IS NULL`; uuid → equals.
-- **Search** `q`: `ILIKE %q%` on subject, description, and (agents) `users.name`/`users.email` of the customer (join). OR across fields, AND with other filters.
-- **Sort**: `priority` uses a CASE rank (`urgent=4 … low=1`), tie-break `updated_at desc`, then `id` for stable pagination. Default `updated_at desc`.
+- **Search** `q`: `ILIKE %q%` on subject, description, and (agents) `users.name`/`users.email` of the customer (join). OR across fields, AND with other filters. Backed by trigram indexes. `%` and `_` are matched literally.
+- **Sort**: `priority` uses a CASE rank (`urgent=4 … low=1`), tie-break `updated_at`, then `id`, in the same direction, for stable pagination. Default `updated_at desc`.
 - **Pagination**: `offset = (page-1)*limit`; `meta.total` from a count with the same filters (use `Promise.all`/single transaction). `totalPages = ceil(total/limit)` (min 1). Page beyond range → empty `data`, not an error.
 - **Customer list** always has `customer_id = actor.id` ANDed in, regardless of query params (ignore `assignedTo`).
 
@@ -118,7 +119,7 @@ See [`04-auth-and-security.md`](./04-auth-and-security.md). Business-relevant po
 
 - Optional, single file at ticket creation (table supports more for later).
 - Allowed: PNG, JPEG, WebP, PDF, plain text; ≤ 5 MB. Validate MIME **and** extension; reject mismatches.
-- Stored as `<uuid><ext>` in `UPLOAD_DIR`; displayed with the sanitised original name.
+- Stored in Vercel Blob under `tickets/<customerId>/<uuid><ext>` (default `private` store); displayed with the sanitised original name.
 - Visible to the ticket owner and agents only.
 
 ## 9. Edge cases to cover in tests

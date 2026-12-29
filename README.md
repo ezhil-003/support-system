@@ -1,6 +1,8 @@
 # support-system — AI-Powered Customer Support Portal
 
-Customers raise and track support tickets; support agents triage, assign, reply, write internal notes, and resolve them. AI (**NVIDIA Nemotron 3.5 Lightning** through any OpenAI-compatible API) classifies tickets, drafts replies **for human review** (never auto-sent), and powers a help chatbot that answers only from an **Open Knowledge Format (OKF v0.2)** bundle of Markdown articles placed directly in the model's context.
+The help desk for **PulseHook**, a fictional subscription service that delivers an application's events as webhooks (retries and delivery logs included). Customers come here about billing, their account or failed deliveries.
+
+Customers raise and track support tickets; support agents triage, assign, reply, write internal notes, and resolve them. AI (**NVIDIA Nemotron 3.5 Lightning** through any OpenAI-compatible API) classifies tickets, drafts replies **for human review** (never auto-sent), and powers a help chatbot that answers only from an **Open Knowledge Format (OKF v0.2)** bundle of Markdown articles, with **hybrid retrieval** (pgvector + full-text) once the bundle outgrows the prompt. Agents also get ticket summaries, similar resolved tickets, assignee suggestions and an insights page.
 
 - **API reference:** [`docs/03-api-reference.md`](./docs/03-api-reference.md)
 - **Postman collection:** [`docs/postman/support-portal.postman_collection.json`](./docs/postman/support-portal.postman_collection.json) (+ [`local.postman_environment.json`](./docs/postman/local.postman_environment.json))
@@ -10,7 +12,7 @@ Customers raise and track support tickets; support agents triage, assign, reply,
 
 - **Node.js 24+**
 - **pnpm 12** (`corepack enable`)
-- **PostgreSQL 15+** (local Postgres or `docker compose up -d`)
+- **PostgreSQL 15+ with pgvector** (Postgres.app includes it, or `docker compose up -d db`)
 - **AI API key** (`MODEL_API_KEY`, free from [build.nvidia.com](https://build.nvidia.com)) — optional for non-AI flows; required for classification, draft replies, and chatbot answers. Any OpenAI-compatible host works (see `.env.example`)
 
 ## Quick Start
@@ -20,7 +22,7 @@ Customers raise and track support tickets; support agents triage, assign, reply,
 pnpm install
 
 # 2. Start Postgres (or point DB_URL at your existing PostgreSQL instance)
-docker compose up -d
+docker compose up -d db
 
 # 3. Configure the single root .env file
 cp .env.example .env
@@ -33,13 +35,15 @@ pnpm build:packages
 # 5. Apply migrations, seed demo accounts/tickets, and sync the OKF knowledge bundle
 pnpm db:migrate
 pnpm db:seed
-pnpm kb:lint && pnpm kb:sync
+pnpm kb:lint && pnpm kb:sync && pnpm kb:index
 
 # 6. Run both API (:4000) and Panel (:3000)
 pnpm dev
 ```
 
 Verify health: `curl http://localhost:4000/api/health`
+
+To run the whole application in containers instead: `docker compose --profile app up --build`, then `docker compose --profile app run --rm --no-deps migrate pnpm db:seed` for the demo accounts ([setup guide §6](./docs/11-environment-and-setup.md)).
 
 ### Demo Accounts (Development Only)
 
@@ -54,14 +58,14 @@ Created idempotently by `pnpm db:seed` (refuses to run when `NODE_ENV=production
 
 ## AI Integration Summary
 
-> **AI integration.** The portal uses **NVIDIA Nemotron 3.5 Lightning** (`nvidia/nemotron-3.5-lightning-30b-a3b`) through NVIDIA's OpenAI-compatible API, called with the **Vercel AI SDK** behind a provider-agnostic `AiProvider` interface (host and model change in `.env` alone), for three features: (1) **ticket triage** — category, priority, summary, and suggested resolution (run automatically in the background on ticket creation and on-demand for agents/customers, never overwriting ticket fields without an agent click); (2) **reply drafting for agents** — excludes internal notes in SQL and inserts a plain-text draft into an editable composer so a human always reviews, edits, and sends manually; (3) **help chatbot** — answers only from an **Open Knowledge Format (OKF v0.2)** Markdown bundle (`apps/support-api/knowledge/`) placed directly in the model's context (`full` strategy, with an `index` progressive-disclosure fallback over `KB_CONTEXT_BUDGET_TOKENS`). Chatbot answers are verified deterministically in code (cited article ids must exist in context and quoted evidence must appear verbatim in the cited article), otherwise the bot returns a safe fallback. All model output is Zod-validated; user input is delimited as untrusted data; failures, timeouts, and upstream 429 rate limits are handled gracefully without blocking ticket workflows. Full details and exact prompts: [`docs/08-ai-integration.md`](./docs/08-ai-integration.md) and [`docs/15-knowledge-okf.md`](./docs/15-knowledge-okf.md).
+> **AI integration.** The portal uses **NVIDIA Nemotron 3.5 Lightning** (`nvidia/nemotron-3.5-lightning-30b-a3b`) through NVIDIA's OpenAI-compatible API, called with the **Vercel AI SDK** behind a provider-agnostic `AiProvider` interface (host and model change in `.env` alone), for three features: (1) **ticket triage** — category, priority, summary, and suggested resolution (run automatically from a stored job on ticket creation and on-demand for agents/customers, never overwriting ticket fields without an agent click); (2) **reply drafting for agents** — excludes internal notes in SQL and inserts a plain-text draft into an editable composer so a human always reviews, edits, and sends manually; (3) **help chatbot** — answers from an **Open Knowledge Format (OKF v0.2)** Markdown bundle (`apps/support-api/knowledge/`) and, for a customer, from read-only lookups of their own tickets. The bundle is placed directly in the model's context while it fits `KB_CONTEXT_BUDGET_TOKENS`; above that, hybrid retrieval picks the articles. The model has a few read-only tools and loads internal skills and policies only when drafting needs them; tokens are saved by routing in code, caching verified answers, incremental summaries and a per-user daily budget. Chatbot answers are verified deterministically in code (quoted evidence must appear verbatim in the cited article, tickets must really have been looked up, and every number must occur in a source), otherwise the bot returns a safe fallback. All model output is Zod-validated; user input is delimited as untrusted data; failures, timeouts, and upstream 429 rate limits are handled gracefully without blocking ticket workflows. Full details and exact prompts: [`docs/08-ai-integration.md`](./docs/08-ai-integration.md) and [`docs/15-knowledge-okf.md`](./docs/15-knowledge-okf.md).
 
 ## Security Highlights
 
 - **Passwords:** `bcryptjs` (cost 12) + constant-time dummy hash verification on unknown login emails.
 - **DB-Backed Sessions + JWT:** HS256 Bearer JWTs bound to PostgreSQL `sessions` rows (`token_hash = sha256(jti)` verified in constant time); single JOIN query in `authenticate` hydrates `req.user`; real server-side revocation via `POST /api/auth/logout` and `POST /api/auth/logout-all`.
 - **RBAC & SQL Ownership Isolation:** `authorize(...)` gates agent-only routes; customer queries enforce `WHERE customer_id = actor.id` in SQL (foreign tickets answer `404`), and internal notes / AI analyses are filtered in SQL.
-- **ACID Transactions & Idempotency:** Multi-row updates use PostgreSQL transactions with `FOR UPDATE` row locks; mutating writes support `Idempotency-Key` deduplication via `idempotency_keys`.
+- **ACID Transactions & Idempotency:** Multi-row updates use PostgreSQL transactions with `FOR UPDATE` row locks; creates support an `Idempotency-Key` that commits in the same transaction as the write; agent updates carry the ticket version, so a stale one is refused (`409`) instead of overwriting a colleague.
 - **Request & Response Validation:** Shared Zod schemas (`@support-system/contracts`) validate headers, params, query, strict bodies (blocking mass assignment such as `role`), and outgoing response envelopes.
 
 ## Repository Structure
@@ -69,9 +73,11 @@ Created idempotently by `pnpm db:seed` (refuses to run when `NODE_ENV=production
 ```text
 support-system/
 ├── .env.example              # Single monorepo root environment template
-├── docker-compose.yml        # Local PostgreSQL 17 service
+├── .github/workflows/        # GitHub Actions CI & prebuilt Vercel deployment pipeline
+├── docker-compose.yml        # PostgreSQL 17 + pgvector; `--profile app` runs everything
+├── Dockerfile                # api, migrate and web images
 ├── apps/
-│   ├── support-api/          # Express 5 + TypeScript REST API (:4000) + OKF knowledge/
+│   ├── support-api/          # Express 5 + TypeScript REST API (:4000) + OKF knowledge/ + Vercel entry
 │   └── support-panel/        # Vite + React 19 + TanStack Router/Query + Tailwind v4 (:3000)
 ├── packages/
 │   ├── env/                  # @support-system/env       — centralized root .env t3-env validation
@@ -81,6 +87,10 @@ support-system/
 │   └── logger/               # @support-system/logger    — Pino + OTel wide-event logging
 └── docs/                     # Full specification, API reference, Postman collection
 ```
+
+## CI/CD (GitHub Actions → Vercel)
+
+[`.github/workflows/ci-cd.yml`](./.github/workflows/ci-cd.yml) runs lint, format, OKF knowledge validation, tests, and builds on GitHub Actions, then builds and deploys prebuilt artifacts (`vercel build` + `vercel deploy --prebuilt`) to two Vercel projects (`support-api` and `support-panel`)—Preview on PRs and Production (with optional `db:migrate` + `kb:sync`) on pushes to `main`. See [`docs/11-environment-and-setup.md` §7.1](./docs/11-environment-and-setup.md#71-cicd-with-github-actions--vercel-two-projects) for required GitHub secrets and Vercel project settings.
 
 ## Common Commands
 
@@ -97,6 +107,8 @@ pnpm db:migrate          # Apply migrations to DB_URL
 pnpm db:seed             # Seed demo users and sample tickets (dev only)
 pnpm kb:lint             # Validate OKF knowledge bundle & token budget
 pnpm kb:sync             # Upsert active OKF concepts into knowledge_base
+pnpm kb:index            # Build the search index
+pnpm kb:eval             # Compare knowledge strategies on the golden questions
 ```
 
 ## Screenshots
@@ -119,5 +131,7 @@ AI coding assistants were used during development under the repository owner's d
 - **Claude (Sonnet):** initial technical specifications (`docs/`), starter OKF knowledge articles, and frontend UI components.
 - **Gemini (Antigravity):** backend architecture implementation (`@support-system/env`, `@support-system/contracts`, `@support-system/db` schema/migrations/seed, Express 5 REST APIs, DB-backed sessions, idempotency, OKF loader, Gemini/Gemma AI integration, frontend AI panels/chatbot, Postman collection, and automated test suites).
 - **Claude Code (Claude Sonnet 5.6):** moved the AI integration from the Gemini SDK to the Vercel AI SDK with Nemotron 3.5 Lightning, including its tests and docs, and ran the pre-commit project check.
+- **Claude Code (Claude Opus 5.6):** full code review and the fixes that followed (transactional idempotency, stored AI jobs, ticket versions, indexes, logging, prompts and read-only chat lookups, router/Suspense data loading, landing page).
+- **Claude Code (Claude Sonnet 5.6):** hybrid retrieval, internal skills and policies, model tools, ticket summaries, token accounting, progress events, insights page, evaluation script, Docker setup, and their tests and docs.
 
 All generated code has been reviewed, verified against automated quality gates, and is explainable by the repository owner.

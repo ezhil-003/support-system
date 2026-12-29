@@ -1,10 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { TicketForm } from '@/features/tickets/components/TicketForm';
-import { pageTitle } from '@/lib/title';
+import { pageHead } from '@/lib/title';
 
 export const Route = createFileRoute('/_authed/customer/tickets/new')({
-  head: () => ({ meta: [{ title: pageTitle('New ticket') }] }),
+  head: () => pageHead('New ticket'),
   component: NewTicket,
 });
 

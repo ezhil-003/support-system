@@ -24,3 +24,12 @@ export type UserRole = (typeof USER_ROLES)[number];
 export type TicketCategory = (typeof TICKET_CATEGORIES)[number];
 export type TicketPriority = (typeof TICKET_PRIORITIES)[number];
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
+
+export const TICKET_SENTIMENTS = [
+  'positive',
+  'neutral',
+  'negative',
+  'frustrated',
+] as const;
+export const ticketSentimentSchema = z.enum(TICKET_SENTIMENTS);
+export type TicketSentiment = z.infer<typeof ticketSentimentSchema>;

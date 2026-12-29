@@ -1,42 +1,40 @@
 import type { Request, Response } from 'express';
 import {
+  loginRequestSchema,
+  registerRequestSchema,
   loginResponseDataSchema,
   logoutAllResponseDataSchema,
   logoutResponseDataSchema,
   profileResponseDataSchema,
   registerResponseDataSchema,
-  type LoginRequest,
-  type RegisterRequest,
 } from '@support-system/contracts';
-import { AppErrors } from '@support-system/result';
 import { Constants } from '@/config/constants.js';
-import { getValidatedBody } from '@/middlewares/validate.js';
+import { validated } from '@/middlewares/validate.js';
 import { authService } from '@/services/auth.service.js';
 import appLogger from '@/utils/logger.js';
-import { sendValidated } from '@/utils/response.js';
+import { sendCreated, sendValidated } from '@/utils/response.js';
+import { currentUser } from '@/utils/current-user.js';
 import { unwrapOrThrow } from '@/utils/result.js';
 
 export const authController = {
   async register(req: Request, res: Response): Promise<void> {
-    const input = getValidatedBody<RegisterRequest>(req);
-    const data = unwrapOrThrow(await authService.register(input));
+    const input = validated(req, registerRequestSchema);
+    const result = unwrapOrThrow(
+      await authService.register(input, req.idempotency),
+    );
+    const { user } = result.data;
 
     appLogger.current().business('auth', {
       action: 'register',
-      user_id: data.user.id,
-      role: data.user.role,
+      user_id: user.id,
+      role: user.role,
     });
 
-    sendValidated(
-      res,
-      Constants.HTTP_STATUS.CREATED,
-      registerResponseDataSchema,
-      data,
-    );
+    sendCreated(res, registerResponseDataSchema, result);
   },
 
   async login(req: Request, res: Response): Promise<void> {
-    const input = getValidatedBody<LoginRequest>(req);
+    const input = validated(req, loginRequestSchema);
     const userAgent =
       typeof req.headers['user-agent'] === 'string'
         ? req.headers['user-agent']
@@ -57,15 +55,12 @@ export const authController = {
   },
 
   profile(req: Request, res: Response): void {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
-
-    const data = unwrapOrThrow(authService.getProfile(req.user));
+    const user = currentUser(req);
+    const data = unwrapOrThrow(authService.getProfile(user));
 
     appLogger.current().business('auth', {
       action: 'profile',
-      user_id: req.user.id,
+      user_id: user.id,
     });
 
     sendValidated(
@@ -77,16 +72,13 @@ export const authController = {
   },
 
   async logout(req: Request, res: Response): Promise<void> {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
-
-    const data = unwrapOrThrow(await authService.logout(req.user));
+    const user = currentUser(req);
+    const data = unwrapOrThrow(await authService.logout(user));
 
     appLogger.current().business('auth', {
       action: 'logout',
-      user_id: req.user.id,
-      session_id: req.user.sessionId,
+      user_id: user.id,
+      session_id: user.sessionId,
     });
 
     sendValidated(
@@ -98,15 +90,12 @@ export const authController = {
   },
 
   async logoutAll(req: Request, res: Response): Promise<void> {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
-
-    const data = unwrapOrThrow(await authService.logoutAll(req.user));
+    const user = currentUser(req);
+    const data = unwrapOrThrow(await authService.logoutAll(user));
 
     appLogger.current().business('auth', {
       action: 'logout_all',
-      user_id: req.user.id,
+      user_id: user.id,
       revoked_count: data.revokedCount,
     });
 

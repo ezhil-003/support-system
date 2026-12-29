@@ -48,6 +48,10 @@ export function ReplyComposer({ ticketId }: { ticketId: string }) {
   const [tone, setTone] = useState<DraftTone>('friendly');
   const [aiDraftInserted, setAiDraftInserted] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [replaced, setReplaced] = useState('');
+  /** What the draft was built from, so the agent can judge it. */
+  const [basis, setBasis] = useState('');
+  const [reviewNotes, setReviewNotes] = useState<string[]>([]);
   const copy = COPY[mode];
 
   // One form, two drafts: switching tabs keeps what was typed in each.
@@ -65,6 +69,7 @@ export function ReplyComposer({ ticketId }: { ticketId: string }) {
         formApi.resetField(mode);
         if (mode === 'reply') {
           setAiDraftInserted(false);
+          setReplaced('');
           setAiError(null);
         }
         toast.success(copy.done);
@@ -83,9 +88,20 @@ export function ReplyComposer({ ticketId }: { ticketId: string }) {
     setAiError(null);
     try {
       const result = await generateDraft.mutateAsync({ ticketId, tone });
+      // Read it now: the agent may have typed while the draft was written.
+      setReplaced(form.getFieldValue('reply').trim());
       form.setFieldValue('reply', result.draft);
       setAiDraftInserted(true);
-      toast.success('AI draft ready — review and edit before sending');
+      setReviewNotes(result.reviewNotes ?? []);
+      setBasis(
+        [
+          ...(result.guidance ?? []).map((guide) => guide.title),
+          ...(result.similarTickets ?? []).map(
+            (ticket) => `earlier ticket "${ticket.subject}"`,
+          ),
+        ].join(', '),
+      );
+      toast.success('AI draft ready. Review and edit it before sending.');
     } catch (error) {
       setAiError(formatAiErrorMessage(error));
     }
@@ -142,6 +158,12 @@ export function ReplyComposer({ ticketId }: { ticketId: string }) {
         ) : null}
       </div>
 
+      {mode === 'reply' && generateDraft.isPending ? (
+        <p role="status" className="mb-3 text-xs text-ink-soft">
+          {generateDraft.stageLabel ?? 'Starting…'}
+        </p>
+      ) : null}
+
       {mode === 'reply' && aiError ? (
         <div className="mb-3">
           <Alert tone="error">{aiError}</Alert>
@@ -150,10 +172,33 @@ export function ReplyComposer({ ticketId }: { ticketId: string }) {
 
       {mode === 'reply' && aiDraftInserted ? (
         <div className="mb-3">
-          <Alert tone="info">
-            AI suggestion — review and edit before sending. AI never sends
-            replies automatically.
+          <Alert
+            tone="info"
+            action={
+              replaced ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    form.setFieldValue('reply', replaced);
+                    setAiDraftInserted(false);
+                    setReplaced('');
+                  }}
+                >
+                  Bring back my text
+                </Button>
+              ) : undefined
+            }
+          >
+            AI suggestion. Review and edit it before sending: nothing is sent
+            until you press Send reply.
+            {basis ? ` Based on: ${basis}.` : null}
           </Alert>
+          {reviewNotes.length > 0 ? (
+            <div className="mt-3">
+              <Alert tone="error">{reviewNotes.join(' ')}</Alert>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

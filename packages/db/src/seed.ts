@@ -85,7 +85,7 @@ async function seed(): Promise<void> {
           assignedAgentId: null,
           subject: 'Unable to reset my account password',
           description:
-            'I requested a password reset link three times today, but no email has arrived in my inbox or spam folder.',
+            'I forgot my PulseHook password and there is no reset link on the sign-in page. Please reset it for me.',
           category: 'account' as const,
           priority: 'high' as const,
           status: 'new' as const,
@@ -100,6 +100,7 @@ async function seed(): Promise<void> {
           category: 'billing' as const,
           priority: 'urgent' as const,
           status: 'open' as const,
+          createdAt: new Date(Date.now() - 7_200_000),
           firstResponseAt: new Date(Date.now() - 3_600_000),
           messages: [
             {
@@ -125,6 +126,7 @@ async function seed(): Promise<void> {
           category: 'technical' as const,
           priority: 'high' as const,
           status: 'in_progress' as const,
+          createdAt: new Date(Date.now() - 10_800_000),
           firstResponseAt: new Date(Date.now() - 7_200_000),
           messages: [
             {
@@ -146,17 +148,18 @@ async function seed(): Promise<void> {
           assignedAgentId: agent1.id,
           subject: 'How to update company billing address',
           description:
-            'We moved offices last week and need our new VAT number and street address reflected on future invoices.',
+            'We moved offices last week and need our new VAT number and street address on future PulseHook invoices.',
           category: 'account' as const,
           priority: 'low' as const,
           status: 'resolved' as const,
+          createdAt: new Date(Date.now() - 93_600_000),
           firstResponseAt: new Date(Date.now() - 86_400_000),
           resolvedAt: new Date(Date.now() - 43_200_000),
           messages: [
             {
               senderId: agent1.id,
               message:
-                'You can update your billing address and VAT ID under Settings -> Billing -> Tax Information. Let us know if you need a reissued invoice.',
+                'I have updated the billing address and VAT number on your account. Your next invoice will show them. Reply here if you need the last one reissued.',
               isInternal: false,
             },
           ],
@@ -166,7 +169,7 @@ async function seed(): Promise<void> {
           assignedAgentId: null,
           subject: 'Export CSV report button disabled on Safari',
           description:
-            'When I open the monthly analytics page in Safari 18, the Export CSV button stays greyed out even after data finishes loading.',
+            'When I open the delivery logs in the PulseHook dashboard in Safari 18, the Export CSV button stays greyed out even after the logs finish loading.',
           category: 'technical' as const,
           priority: 'medium' as const,
           status: 'new' as const,
@@ -178,7 +181,7 @@ async function seed(): Promise<void> {
           subject: 'Question about annual plan discounts',
           description:
             'Do you offer a discount if our team switches from monthly billing to an annual contract for 15 seats?',
-          category: 'general' as const,
+          category: 'billing' as const,
           priority: 'medium' as const,
           status: 'open' as const,
           messages: [],
@@ -199,6 +202,7 @@ async function seed(): Promise<void> {
             category: item.category,
             priority: item.priority,
             status: item.status,
+            createdAt: item.createdAt ?? new Date(),
             firstResponseAt: item.firstResponseAt ?? null,
             resolvedAt: item.resolvedAt ?? null,
           })

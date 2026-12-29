@@ -17,11 +17,14 @@ export interface StructuredErrorLog {
   message: string;
   http_status: number;
   context?: Record<string, unknown>;
-  cause?: {
-    type: string;
-    message: string;
-    stack?: string;
-  };
+  cause?: SerializedCause;
+}
+
+export interface SerializedCause {
+  type: string;
+  message: string;
+  stack?: string;
+  db?: { code: string; constraint?: string; table?: string; column?: string };
 }
 
 export class ValidationError extends TaggedError('ValidationError')<{
@@ -143,10 +146,68 @@ export function httpStatusOf(error: unknown): number {
   return 500;
 }
 
-function serializeCause(
-  cause: unknown,
-): { type: string; message: string; stack?: string } | undefined {
+const PG_ERROR_CODE = /^[0-9A-Z]{5}$/;
+
+function stringField(source: object, key: string): string | undefined {
+  const value: unknown = Reflect.get(source, key);
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+/** Drizzle's wrapper puts the SQL and every bound value in its message. */
+function isQueryError(error: Error): boolean {
+  return 'query' in error && 'params' in error;
+}
+
+/** Keeps where it failed, drops the first line(s), which repeat the message. */
+function stackFrames(error: Error): string | undefined {
+  const frames = error.stack
+    ?.split('\n')
+    .filter((line) => /^\s+at /.test(line))
+    .join('\n');
+  return frames || undefined;
+}
+
+/**
+ * Database errors carry user data (bound values, "invalid input: <value>"), so
+ * only the Postgres code and object names are kept: enough to debug, safe to log.
+ */
+function serializeDatabaseCause(error: Error): SerializedCause | undefined {
+  const root =
+    isQueryError(error) && error.cause instanceof Error ? error.cause : error;
+  const code = stringField(root, 'code');
+  const stack = stackFrames(error);
+
+  if (code && PG_ERROR_CODE.test(code) && 'severity' in root) {
+    const constraint = stringField(root, 'constraint');
+    const table = stringField(root, 'table');
+    const column = stringField(root, 'column');
+    return {
+      type: 'PostgresError',
+      message: `Postgres error ${code}`,
+      ...(stack ? { stack } : {}),
+      db: {
+        code,
+        ...(constraint ? { constraint } : {}),
+        ...(table ? { table } : {}),
+        ...(column ? { column } : {}),
+      },
+    };
+  }
+  if (!isQueryError(error)) return undefined;
+  return {
+    type: root === error ? 'QueryError' : root.name,
+    // A connection failure (ECONNREFUSED, timeout) has no bound values in it.
+    message: root === error ? 'Database query failed' : root.message,
+    ...(stack ? { stack } : {}),
+  };
+}
+
+function serializeCause(cause: unknown): SerializedCause | undefined {
   if (cause === undefined || cause === null) return undefined;
+  if (cause instanceof Error) {
+    const database = serializeDatabaseCause(cause);
+    if (database) return database;
+  }
   if (cause instanceof Error) {
     return {
       type: cause.name,
@@ -207,12 +268,13 @@ export function toLogPayload(error: unknown): StructuredErrorLog {
   }
 
   if (error instanceof Error) {
+    const cause = serializeCause(error);
     return {
       type: error.name || 'Error',
       code: 'INTERNAL_ERROR',
-      message: error.message || 'Internal Server Error',
+      message: cause?.message || 'Internal Server Error',
       http_status: httpStatusOf(error),
-      cause: serializeCause(error),
+      cause,
     };
   }
 

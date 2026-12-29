@@ -74,7 +74,7 @@ export function createServerEnv(
       PORT: z.coerce.number().int().min(1).max(65535).default(4000),
       HOST: z.string().min(1).default('localhost'),
       CLIENT_URL: z.url().default('http://localhost:3000'),
-      LOG_LEVEL: z.enum(['info', 'error']).default('info'),
+      LOG_LEVEL: z.enum(['info', 'warn', 'error']).default('info'),
       SERVICE_NAME: z.string().min(1).default('support-api'),
       SERVICE_VERSION: z.string().min(1).default('1.0.0'),
       COMMIT_SHA: z.string().min(1).optional(),
@@ -118,10 +118,25 @@ export function createServerEnv(
         .int()
         .min(1000)
         .default(300_000),
+      /** Tokens one user may spend per UTC day. 0 means no limit. */
+      AI_DAILY_TOKEN_BUDGET: z.coerce.number().int().min(0).default(200_000),
+      AI_CACHE_ENABLED: booleanString('true'),
+
+      // Embeddings for retrieval. Host and key default to the AI ones.
+      EMBEDDING_ENABLED: booleanString('true'),
+      EMBEDDING_MODEL: z
+        .string()
+        .min(1)
+        .default('nvidia/nemotron-3.5-embed-1b'),
+      EMBEDDING_BASE_URL: z.url().optional(),
+      EMBEDDING_API_KEY: z.string().min(1).optional(),
 
       // OKF Knowledge Bundle
       KB_DIR: z.string().min(1).default('./knowledge'),
-      KB_STRATEGY: z.enum(['auto', 'full', 'index']).default('auto'),
+      KB_STRATEGY: z.enum(['auto', 'full', 'index', 'rag']).default('auto'),
+      /** Retrieval drops a passage below both of these. */
+      KB_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.22),
+      KB_MIN_COVERAGE: z.coerce.number().min(0).max(1).default(0.3),
       KB_CONTEXT_BUDGET_TOKENS: z.coerce
         .number()
         .int()
@@ -129,8 +144,9 @@ export function createServerEnv(
         .default(16_000),
       KB_WATCH: booleanString('false'),
 
-      // Uploads
-      UPLOAD_DIR: z.string().min(1).default('./uploads'),
+      // Uploads (Vercel Blob)
+      BLOB_READ_WRITE_TOKEN: z.string().min(1).optional(),
+      BLOB_ACCESS: z.enum(['private', 'public']).default('private'),
       MAX_UPLOAD_BYTES: z.coerce.number().int().min(1024).default(5_242_880),
     },
     runtimeEnv,

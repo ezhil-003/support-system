@@ -1,0 +1,13 @@
+# Keep secrets, local data and build output out of every image.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/uploads
+.git
+*.pem
+*.key
+*.log

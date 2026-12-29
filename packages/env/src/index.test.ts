@@ -14,6 +14,23 @@ describe('@support-system/env', () => {
     expect(parsed.JWT_SECRET.length).toBeGreaterThanOrEqual(32);
     expect(parsed.AI_ENABLED).toBe(true);
     expect(parsed.KB_WATCH).toBe(false);
+    expect(parsed.BLOB_ACCESS).toBe('private');
+    expect(parsed.BLOB_READ_WRITE_TOKEN).toBeUndefined();
+    expect(parsed.MAX_UPLOAD_BYTES).toBe(5_242_880);
+  });
+
+  it('validates Vercel Blob upload configuration', () => {
+    const parsed = createServerEnv({
+      NODE_ENV: 'test',
+      BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_test_token',
+      BLOB_ACCESS: 'public',
+    });
+    expect(parsed.BLOB_READ_WRITE_TOKEN).toBe('vercel_blob_rw_test_token');
+    expect(parsed.BLOB_ACCESS).toBe('public');
+
+    expect(() =>
+      createServerEnv({ NODE_ENV: 'test', BLOB_ACCESS: 'invalid' }),
+    ).toThrow();
   });
 
   it('parses AI_EXTRA_BODY as a JSON object and rejects anything else', () => {

@@ -128,7 +128,7 @@ Revokes all active DB sessions for the authenticated user.
 
 - `200` `{ "success": true, "data": { "revokedCount": 2 } }`
 
-**Idempotency:** Mutating write endpoints (such as `POST /api/auth/register`) accept an optional `Idempotency-Key` header (1–128 visible ASCII chars). Replaying the same key with the same payload replays the original `2xx` response (`Idempotency-Replayed: true`); reusing it with a different payload or while in flight returns `409 CONFLICT`.
+**Idempotency:** `POST /api/auth/register`, `POST /api/tickets` and `POST /api/tickets/:id/messages` accept an optional `Idempotency-Key` header (1–128 visible ASCII chars). Sending the same key with the same payload again returns the original `2xx` response with `Idempotency-Replayed: true`, including when both arrive at the same time (the second waits for the first). The same key with a different payload returns `409 CONFLICT`. Failed requests are not remembered, so the key can be used again after a `4xx`/`5xx`.
 
 ## 5. Tickets
 
@@ -148,7 +148,8 @@ Ticket object (what is returned varies by role):
   "aiAnalysis": { "category", "priority", "summary", "suggestedResolution", "model", "createdAt" } | null, // AGENTS ONLY, detail only
   "firstResponseAt": "…" | null,    // agents only
   "resolvedAt": "…" | null,
-  "createdAt": "…", "updatedAt": "…"
+  "createdAt": "…", "updatedAt": "…",
+  "version": 4                      // detail only; send it back as expectedVersion
 }
 ```
 
@@ -165,20 +166,54 @@ List items omit `description` (send `descriptionPreview`, first 160 chars), `att
 
 Customers receive **only** `isInternal=false` messages, filtered in SQL.
 
+### `POST /api/tickets/attachments/upload-token` — customer
+
+Mints a short-lived (5 min), single-path Vercel Blob client upload token so the SPA can upload files directly from the browser to Vercel Blob (bypassing Vercel's 4.5 MB serverless function body limit).
+
+Request (JSON):
+
+```json
+{
+  "filename": "receipt.pdf",
+  "mimeType": "application/pdf",
+  "sizeBytes": 128400
+}
+```
+
+Validation: `sizeBytes` 1..`MAX_UPLOAD_BYTES` (5 MB); MIME + extension allow-list match (`image/png`, `image/jpeg`, `image/webp`, `application/pdf`, `text/plain`).
+
+Response `200`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "clientToken": "<scoped-vercel-blob-client-token>",
+    "pathname": "tickets/<customerId>/<uuid>.pdf",
+    "access": "private",
+    "contentType": "application/pdf",
+    "maxBytes": 5242880,
+    "expiresAt": "…"
+  }
+}
+```
+
+The browser uploads directly via `@vercel/blob/client` `put(pathname, file, { access, token: clientToken, contentType })`, then sends `{ pathname, originalName }` in `POST /api/tickets`. Errors: `400` validation · `401` · `403` agent · `502` storage unconfigured/unavailable.
+
 ### `POST /api/tickets` — customer
 
-`multipart/form-data` (or JSON when there is no file). Rate limit: global.
+JSON (with optional `attachment: { pathname, originalName }` from the direct Vercel Blob upload flow) or `multipart/form-data` (parsed in memory without `multer` and uploaded server-side to Vercel Blob; subject to Vercel's 4.5 MB function limit when deployed serverless). Rate limit: global.
 
-| Field         | Rule                                                                                                   |
-| ------------- | ------------------------------------------------------------------------------------------------------ |
-| `subject`     | 3–200 chars, trimmed                                                                                   |
-| `description` | 10–5000 chars                                                                                          |
-| `category`    | enum; default `general`                                                                                |
-| `priority`    | enum; default `medium`                                                                                 |
-| `attachment`  | optional single file, ≤ 5 MB, `image/png`, `image/jpeg`, `image/webp`, `application/pdf`, `text/plain` |
+| Field         | Rule                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `subject`     | 3–200 chars, trimmed                                                                                               |
+| `description` | 10–5000 chars                                                                                                      |
+| `category`    | enum; default `general`                                                                                            |
+| `priority`    | enum; default `medium`                                                                                             |
+| `attachment`  | optional: `{ pathname, originalName }` JSON ref (verified via Blob `head` + owner prefix) or multipart file ≤ 5 MB |
 
-Behaviour: status `new`, `customer_id` = caller, ticket+attachment in one transaction, then background AI classification ([`08-ai-integration.md`](./08-ai-integration.md) §3). Returns `201 { data: { ticket } }` immediately (before AI finishes).
-Errors: `400` validation/file type/size · `401` · `403` if caller is an agent.
+Behaviour: status `new`, `customer_id` = caller, verifies/stores attachment in Vercel Blob, persists ticket+attachment in one transaction (rolling back blob on DB error; `409` if pathname already linked), then background AI classification from a stored job ([`08-ai-integration.md`](./08-ai-integration.md) §3). Returns `201 { data: { ticket } }` immediately (before AI finishes).
+Errors: `400` validation/file type/size/unowned blob · `401` · `403` if caller is an agent · `409` duplicate blob ref · `502` blob storage unavailable.
 
 ### `GET /api/tickets` — customer | agent
 
@@ -202,14 +237,16 @@ Declared **before** `/:id` in the router.
 
 Partial update. Body keys are strict per role; unknown keys → `400`.
 
-| Caller                             | Allowed keys                                                                     | Constraints                                       |
-| ---------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------- |
-| customer                           | `subject`, `description`                                                         | only while ticket `status = new`; otherwise `403` |
-| customer sending an agent-only key | —                                                                                | `403 FORBIDDEN`                                   |
-| agent                              | `status`, `priority`, `category`, `assignedAgentId` (uuid \| `null` to unassign) | `status` ∈ `open                                  | in_progress | resolved`(cannot set back to`new`); `assignedAgentId`must be an existing`agent` user |
+| Caller                             | Allowed keys                                                                                        | Constraints                                       |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| customer                           | `subject`, `description`                                                                            | only while ticket `status = new`; otherwise `403` |
+| customer sending an agent-only key | —                                                                                                   | `403 FORBIDDEN`                                   |
+| agent                              | `status`, `priority`, `category`, `assignedAgentId` (uuid \| `null` to unassign), `expectedVersion` | `status` ∈ `open                                  | in_progress | resolved`(cannot set back to`new`); `assignedAgentId`must be an existing`agent` user |
+
+`expectedVersion` (integer, optional, agents) is the `version` the change was based on. If the ticket changed since, nothing is written and the answer is `409 CONFLICT` "This ticket changed since you opened it…". Without it the last write wins.
 
 Side effects (see [`09-business-logic.md`](./09-business-logic.md) §2): assigning a `new` ticket → `open`; `resolved` sets `resolvedAt`; leaving `resolved` clears it; `updatedAt` bumps.
-`200 { data: { ticket } }` · `400` · `403` · `404`.
+`200 { data: { ticket } }` · `400` · `403` · `404` · `409`. A customer edit of the text queues a new AI classification.
 
 ### `DELETE /api/tickets/:id` — customer (own, `status = new` only) | agent (any)
 
@@ -230,13 +267,13 @@ Request
 - `message` 1–5000 chars (trimmed, non-empty).
 - `isInternal` and `aiAssisted`: **agents only**; a customer sending either (even `false` is tolerated, `true` → `403`).
 - Customers may post on their own tickets in any status. Posting on a `resolved` ticket reopens it (`open`).
-- Agent public reply: sets `firstResponseAt` if null; if ticket unassigned, assigns the replying agent; `new` → `open`. Internal notes change nothing but `updatedAt`.
+- Agent public reply: sets `firstResponseAt` if null; if ticket unassigned, assigns the replying agent; `new` → `open`. Internal notes change nothing on the ticket, not even `updatedAt`.
 
 `201 { data: { message } }` (message object as above) · `400` · `403` · `404`.
 
 ### `GET /api/tickets/:id/attachments/:attachmentId` — customer (own) | agent
 
-Streams the file with `Content-Disposition: attachment; filename*=UTF-8''…`, stored `Content-Type`, `X-Content-Type-Options: nosniff`. The SPA fetches it with the Bearer header and saves the blob (an `<a href>` cannot send the header). `404` if the ticket isn't visible to the caller or the attachment isn't on that ticket.
+Verifies ticket visibility in SQL, fetches the blob stream from Vercel Blob via `@vercel/blob` `get()`, and streams it with `Content-Disposition: attachment; filename*=UTF-8''…`, stored `Content-Type`, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`. The SPA fetches it with the Bearer header and saves the blob (an `<a href>` cannot send the header). `404` if the ticket isn't visible to the caller or the attachment isn't on that ticket.
 
 ## 6. Agents
 
@@ -275,7 +312,7 @@ Response `200`
 ### `POST /api/ai/generate-response` — agent
 
 Request `{ "ticketId": "uuid", "tone": "friendly" | "formal" (optional, default friendly), "instructions": "string ≤ 500 (optional)" }`
-Response `200 { data: { "draft": "Hi Chris, …", "model": "…", "usedArticleIds": ["account/reset-password"] } }`
+Response `200 { data: { "draft": "Hi Chris, …", "model": "…", "usedArticleIds": ["account/reset-password"] } }`. `usedArticleIds` are the articles the model says it used, limited to ones it was given
 
 Pure suggestion: **nothing is stored or sent.** The agent edits the draft and sends it with `POST /api/tickets/:id/messages` (`aiAssisted: true`). Internal notes are excluded from the prompt.
 
@@ -305,10 +342,15 @@ Response `200`
     "answer": "You can reset your password from the login page by choosing “Forgot password”…",
     "sources": [
       { "id": "account/reset-password", "title": "How to reset your password" }
+    ],
+    "tickets": [
+      { "id": "uuid", "subject": "Invoice missing", "status": "open" }
     ]
   }
 }
 ```
+
+`tickets` is present only when a **customer** asked about their own tickets and the answer names some (at most 4). `id`, `subject` and `status` come from the database, not from the model. Agents get no ticket lookups in the chat.
 
 When no relevant article exists: `answered: false`, a fixed fallback `answer`, `sources: []`.
 
@@ -318,6 +360,43 @@ Source `id`s are **OKF concept ids** (bundle-relative path without `.md`), not U
 
 Lists help articles from the `knowledge_base` projection for a "Help articles" page: `200 { data: [ { "slug", "title", "category", "updatedAt" } ] }`; `GET /api/knowledge-base/:slug` adds `content` (Markdown, render as text or via a sanitising renderer). Not used by the AI.
 
+### `POST /api/ai/summarize-ticket` — agent
+
+Request `{ "ticketId": "uuid" }`. Response `200 { data: { "summary", "messageCount", "newMessages", "updatedAt" } }`.
+
+The summary is stored and updated incrementally from **public** messages only. `newMessages: 0` means the stored summary was still current and no model was called.
+
+### Added fields
+
+- `classify-ticket` (agents) also returns `sentiment` (`negative` | `neutral` | `positive`); ticket detail for agents carries it in `aiAnalysis`.
+- `generate-response` also returns `reviewNotes?: string[]` (statements no agent has made, to check before sending), `guidance?: [{ id, title }]` (internal guidance the draft followed) and `similarTickets?: [{ ticketId, subject }]` (resolved tickets it looked at).
+
+### Progress events
+
+`generate-response` and `chat` answer with `text/event-stream` when the request sends `Accept: text/event-stream`; without it they answer with JSON as above.
+
+```
+event: stage    data: {"stage":"searching" | "looking_up" | "writing" | "checking"}
+event: result   data: <the same object as the JSON `data`>
+event: error    data: {"code":"…","message":"…","retryAfterSeconds":30}
+```
+
+Only progress is streamed, never the model's text: an answer is sent once it has passed every check (D-43). A failure before the first event is an ordinary HTTP error.
+
+### Daily budget
+
+Besides the request limiter, each user has a token budget per UTC day (`AI_DAILY_TOKEN_BUDGET`, 0 = off). When it is spent, AI routes answer `429 RATE_LIMITED` with `Retry-After`. Cached answers and small talk stay free.
+
+## 7a. Insights and suggestions
+
+| Endpoint                                    | Role           | `200 data`                                                                                                                                         |
+| ------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/analytics/tickets`                | agent          | `{ byStatus, byCategory, byPriority, createdByDay (14 days), avgFirstResponseMinutes, avgResolutionMinutes, awaitingFirstResponse }`               |
+| `GET /api/analytics/ai`                     | agent          | `{ days (7, tokens), features: [{ feature, calls, free, inputTokens, outputTokens }], gaps: [{ question, timesAsked, lastAskedAt }] }`             |
+| `GET /api/tickets/:id/similar`              | agent          | up to 3 resolved tickets: `{ ticketId, subject, summary, resolvedAt }`                                                                             |
+| `GET /api/tickets/:id/assignee-suggestions` | agent          | up to 3 agents: `{ id, name, openTickets, resolvedInCategory }`. A proposal only; assigning is still `PUT /api/tickets/:id`                        |
+| `GET /api/knowledge/suggestions?q=`         | customer/agent | `q` 3–200 chars. Help articles that may answer a ticket being written: `[{ id, title, description, body }]`. No model call, customer articles only |
+
 ## 8. Health
 
 ### `GET /api/health` — public
@@ -326,23 +405,28 @@ Lists help articles from the `knowledge_base` projection for a "Help articles" p
 
 ## 9. Authorization matrix (summary)
 
-| Endpoint                         | Public |                   Customer                   |                   Agent                    |
-| -------------------------------- | :----: | :------------------------------------------: | :----------------------------------------: |
-| POST /auth/register, /auth/login |   ✔    |                      ✔                       |                     ✔                      |
-| GET /auth/profile                |        |                      ✔                       |                     ✔                      |
-| POST /tickets                    |        |                      ✔                       |                   ✖ 403                    |
-| GET /tickets                     |        |                     own                      |                    all                     |
-| GET /tickets/stats               |        |                    ✖ 403                     |                     ✔                      |
-| GET /tickets/:id                 |        |                own (else 404)                |                     ✔                      |
-| PUT /tickets/:id                 |        | own, `subject/description`, only while `new` | `status/priority/category/assignedAgentId` |
-| DELETE /tickets/:id              |        |            own, only while `new`             |                     ✔                      |
-| POST /tickets/:id/messages       |        |               own, public only               |            ✔ public or internal            |
-| GET attachments                  |        |                     own                      |                     ✔                      |
-| GET /agents                      |        |                    ✖ 403                     |                     ✔                      |
-| POST /ai/classify-ticket         |        |   draft ✔ / own ticket ✔ (reduced fields)    |                   ✔ full                   |
-| POST /ai/generate-response       |        |                    ✖ 403                     |                     ✔                      |
-| POST /ai/chat                    |        |                      ✔                       |                     ✔                      |
-| GET /knowledge-base (optional)   |        |                      ✔                       |                     ✔                      |
+| Endpoint                               | Public |                   Customer                   |                   Agent                    |
+| -------------------------------------- | :----: | :------------------------------------------: | :----------------------------------------: |
+| POST /auth/register, /auth/login       |   ✔    |                      ✔                       |                     ✔                      |
+| GET /auth/profile                      |        |                      ✔                       |                     ✔                      |
+| POST /tickets/attachments/upload-token |        |                      ✔                       |                   ✖ 403                    |
+| POST /tickets                          |        |                      ✔                       |                   ✖ 403                    |
+| GET /tickets                           |        |                     own                      |                    all                     |
+| GET /tickets/stats                     |        |                    ✖ 403                     |                     ✔                      |
+| GET /tickets/:id                       |        |                own (else 404)                |                     ✔                      |
+| PUT /tickets/:id                       |        | own, `subject/description`, only while `new` | `status/priority/category/assignedAgentId` |
+| DELETE /tickets/:id                    |        |            own, only while `new`             |                     ✔                      |
+| POST /tickets/:id/messages             |        |               own, public only               |            ✔ public or internal            |
+| GET attachments                        |        |                     own                      |                     ✔                      |
+| GET /agents                            |        |                    ✖ 403                     |                     ✔                      |
+| POST /ai/classify-ticket               |        |   draft ✔ / own ticket ✔ (reduced fields)    |                   ✔ full                   |
+| POST /ai/generate-response             |        |                    ✖ 403                     |                     ✔                      |
+| POST /ai/chat                          |        |                      ✔                       |                     ✔                      |
+| POST /ai/summarize-ticket              |        |                    ✖ 403                     |                     ✔                      |
+| GET /analytics/*                       |        |                    ✖ 403                     |                     ✔                      |
+| GET /tickets/:id/similar, …/assignee-… |        |                    ✖ 403                     |                     ✔                      |
+| GET /knowledge/suggestions             |        |                      ✔                       |                     ✔                      |
+| GET /knowledge-base (optional)         |        |                      ✔                       |                     ✔                      |
 
 ## 10. Example calls
 

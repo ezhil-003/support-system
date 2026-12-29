@@ -1,5 +1,6 @@
-import 'express';
+import type { z } from 'zod';
 import type { UserRole } from '@support-system/contracts';
+import type { IdempotencyRequest } from '@/utils/idempotency.js';
 
 export interface AuthenticatedUser {
   id: string;
@@ -10,16 +11,22 @@ export interface AuthenticatedUser {
   sessionId: string;
 }
 
-export interface ValidatedRequestData {
-  headers?: unknown;
-  params?: unknown;
-  query?: unknown;
-  body?: unknown;
+/** A multipart file already read into memory and type-checked. */
+export interface UploadedAttachment {
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  buffer: Buffer;
 }
 
-declare module 'express' {
-  export interface Request {
-    user?: AuthenticatedUser;
-    validated?: ValidatedRequestData;
+declare global {
+  namespace Express {
+    interface Request {
+      user?: AuthenticatedUser;
+      /** Parsed input by the schema that checked it; read with `validated()`. */
+      validated?: ReadonlyMap<z.ZodType, unknown>;
+      idempotency?: IdempotencyRequest;
+      uploadedAttachment?: UploadedAttachment;
+    }
   }
 }

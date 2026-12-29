@@ -5,7 +5,6 @@ import { IconButton } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { useLogout, useUser } from '@/features/auth/hooks';
 import { env } from '@/env';
-import { cn } from '@/lib/cn';
 import { ROLE_LABEL } from '@/lib/constants';
 
 export interface NavItem {
@@ -54,7 +53,7 @@ function UserMenu() {
 function Brand({ to }: { to: '/customer' | '/agent' }) {
   return (
     <Link to={to} className="text-base font-bold tracking-tight">
-      {env.VITE_APP_TITLE ?? 'Support Portal'}
+      {env.VITE_APP_TITLE ?? 'PulseHook Support'}
     </Link>
   );
 }
@@ -111,7 +110,7 @@ export function CustomerShell({
   );
 }
 
-/** Agent: fixed sidebar from `lg`, a scrolling tab row below it. */
+/** Agent: fixed sidebar from `lg`, a wrapping tab row below it. */
 export function AgentShell({
   nav,
   children,
@@ -140,9 +139,7 @@ export function AgentShell({
           </div>
           <nav
             aria-label="Main"
-            className={cn(
-              'flex gap-1 overflow-x-auto border-t border-line px-4 py-1 lg:hidden',
-            )}
+            className="flex flex-wrap gap-1 border-t border-line px-4 py-1 lg:hidden"
           >
             <NavLinks items={nav} />
           </nav>

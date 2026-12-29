@@ -23,7 +23,7 @@ describe('OKF knowledge bundle loader, renderer & strategies', () => {
     const errors = bundle.issues.filter((i) => i.level === 'error');
     expect(errors).toEqual([]);
     expect(bundle.okfVersion).toBe('0.2');
-    expect(bundle.activeConcepts.length).toBe(8);
+    expect(bundle.activeConcepts.length).toBe(11);
 
     // Deterministic sorted concept IDs
     const ids = bundle.activeConcepts.map((c) => c.id);
@@ -152,12 +152,14 @@ Body.`,
     expect(normalizeForQuote('  **Hello**   `World`  ')).toBe('hello world');
   });
 
-  it('switches to index strategy over budget and handles valid/unknown/empty selections', async () => {
+  it('searches over budget, falls back to the index, and handles valid/unknown/empty selections', async () => {
     const dir = resolveKnowledgeDir('./knowledge');
     const svc = new KnowledgeService();
     const bundle = svc.load({ dir, strategy: 'auto', budgetTokens: 10 });
     expect(bundle).toBeDefined();
-    expect(svc.getStrategy()).toBe('index');
+    // Too big to send whole, so it is searched; with no database to search,
+    // the model picks from the index instead.
+    expect(svc.getStrategy()).toBe('rag');
 
     let calls = 0;
     const providerValid: AiProvider = {
@@ -178,7 +180,8 @@ Body.`,
     const selected = await svc.contextFor(
       'How do I reset my password?',
       providerValid,
-      16_000,
+      // Smaller than the bundle, so sending all of it is not an option.
+      1000,
     );
     expect(calls).toBe(1);
     expect(selected.isOk()).toBe(true);
@@ -204,6 +207,7 @@ Body.`,
     const emptyRes = await svc.contextFor(
       'What is the weather?',
       providerEmpty,
+      1000,
     );
     expect(emptyRes.isOk()).toBe(true);
     if (emptyRes.isOk()) {

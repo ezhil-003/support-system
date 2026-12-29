@@ -33,6 +33,8 @@ React 19 + Vite 8 SPA (TanStack Router file-based routes, TanStack Query, Tailwi
 
 - Keep routes thin; put feature code in `src/features/<domain>/`, generic UI in `src/components/ui/`, helpers in `src/lib/`.
 - All HTTP goes through `src/lib/api/client.ts` (Bearer header, envelope parsing, `ApiError`, global 401 handling). No `fetch` in components.
+- Filters, sort and page live in the URL (`validateSearch`), never in `useState`. Loaders start requests; components read them with `useSuspenseQuery` inside `<AsyncBoundary>` (docs/06 §3, §6).
+- Creates use `useRetrySafeWrite`, so trying again can't create a duplicate.
 - Server state in TanStack Query with key factories per feature; AI actions are mutations. Invalidate precisely after mutations.
 - Validate forms with the Zod schemas from `@support-system/contracts`; map server `details[].path` to fields.
 - Every data view has loading, empty, error (with retry) and success states.
@@ -54,7 +56,7 @@ React 19 + Vite 8 SPA (TanStack Router file-based routes, TanStack Query, Tailwi
 
 ```bash
 pnpm --filter support-panel dev                # vite on :3000
-pnpm --filter support-panel build              # vite build → dist/
+pnpm --filter support-panel build              # type check + vite build → dist/
 pnpm --filter support-panel generate-routes    # regenerate routeTree.gen.ts
 pnpm vitest run --project support-panel        # node env (no DOM): test pure logic
 ```

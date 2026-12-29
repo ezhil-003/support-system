@@ -3,12 +3,14 @@ import {
   attachmentParamsSchema,
   authenticatedJsonHeadersSchema,
   authenticatedTicketCreateHeadersSchema,
+  createAttachmentUploadTokenRequestSchema,
   createMessageRequestSchema,
   createTicketRequestSchema,
   idParamSchema,
   listTicketsQuerySchema,
 } from '@support-system/contracts';
 import { attachmentController } from '@/controllers/attachment.controller.js';
+import { insightsController } from '@/controllers/insights.controller.js';
 import { messageController } from '@/controllers/message.controller.js';
 import { ticketController } from '@/controllers/ticket.controller.js';
 import { authenticate } from '@/middlewares/authenticate.js';
@@ -24,6 +26,16 @@ export function createTicketRouter(): Router {
 
   // Static routes MUST come before /:id
   router.get('/stats', authorize('agent'), ticketController.stats);
+
+  router.post(
+    '/attachments/upload-token',
+    authorize('customer'),
+    validate({
+      headers: authenticatedJsonHeadersSchema,
+      body: createAttachmentUploadTokenRequestSchema,
+    }),
+    attachmentController.createUploadToken,
+  );
 
   router.post(
     '/',
@@ -56,6 +68,20 @@ export function createTicketRouter(): Router {
     '/:id',
     validate({ params: idParamSchema }),
     ticketController.remove,
+  );
+
+  router.get(
+    '/:id/similar',
+    authorize('agent'),
+    validate({ params: idParamSchema }),
+    insightsController.similarTickets,
+  );
+
+  router.get(
+    '/:id/assignee-suggestions',
+    authorize('agent'),
+    validate({ params: idParamSchema }),
+    insightsController.assigneeSuggestions,
   );
 
   router.post(

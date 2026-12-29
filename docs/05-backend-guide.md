@@ -30,7 +30,7 @@ src/
 │   ├── authenticate.ts     NEW
 │   ├── authorize.ts        NEW
 │   ├── validate.ts         NEW
-│   ├── upload.ts           NEW   multer config (memory or disk), file filter
+│   ├── upload.ts           NEW   bounded in-memory multipart parser (no multer/disk), file filter
 │   └── rateLimiters.ts     NEW
 ├── models/                 EXISTS (only IUser placeholder) → delete; row types come from @support-system/db ($inferSelect)
 ├── types/                  EXISTS  express.d.ts (req.user) → role: 'customer' | 'agent'
@@ -44,7 +44,7 @@ src/
 └── *.test.ts               tests colocated (app.test.ts exists)
 ```
 
-Dependencies to add to `apps/support-api`: `bcryptjs`, `jsonwebtoken` (+ `@types/…`), `multer` (+ `@types/multer`), `ai`, `@ai-sdk/openai-compatible`, `yaml`, and `@support-system/contracts` (workspace). Put shared versions in the pnpm `catalog:` if more than one package uses them.
+Dependencies to add to `apps/support-api`: `bcryptjs`, `jsonwebtoken` (+ `@types/…`), `@vercel/blob`, `ai`, `@ai-sdk/openai-compatible`, `yaml`, and `@support-system/contracts` (workspace). Put shared versions in the pnpm `catalog:` if more than one package uses them.
 
 ## 2. Request pipeline (order matters; already set in `app.ts`)
 
@@ -139,7 +139,7 @@ Schemas come from `@support-system/contracts` (shared with the SPA). Server-only
 - `z.strictObject` for write bodies.
 - Trim strings (`z.string().trim()`), lower-case emails (`.toLowerCase()`).
 - `z.uuid()` for ids; `z.coerce.number().int()` for `page/limit` with defaults and caps from `Constants.PAGINATION`.
-- Multipart fields arrive as strings; the schema must coerce/enum them. `multer` populates `req.body` and `req.file`; `validate` runs after `upload`.
+- Multipart fields arrive as strings; the schema must coerce/enum them. `optionalTicketAttachment` populates `req.body` and `req.uploadedAttachment` in memory (no disk writes); `validate` runs after `upload`.
 
 ### Models
 
@@ -190,8 +190,9 @@ appLogger.current().business('ai', {
 });
 ```
 
-- Background work (AI classification after the response) happens **after** the request event is emitted → create its own event: `appLogger.wide('ai.classify.background').business(...).emit()`.
-- Levels are only `info` and `error`. Errors flow through `.error(err)`; the error handler already attaches `.status()`.
+- Background work emits its own event (`ai.job`, `maintenance.purge`). `appLogger.runWithEvent(event, fn)` makes it the current event, so database time and AI usage inside `fn` land on it. `ai.job` carries the id of the request that queued it: one search finds both.
+- Levels: `info`, `warn`, `error`. A 5xx is `error`; a 4xx is `warn`; a request the client gave up on has outcome `aborted`, not an error. Errors flow through `.error(err)`; the error handler already attaches `.status()`.
+- The event has the matched route (`/api/tickets/:id`), not only the URL, so requests can be grouped.
 - Redaction paths already cover password/token/authorization/cookie/apiKey. Don't rely on it — don't pass secrets in.
 - Use `appLogger`, never `console.*`.
 
@@ -199,39 +200,36 @@ appLogger.current().business('ai', {
 
 ```
 ai/
-├── provider.ts            interface AiProvider { completeJson<T>(…), completeText(…) }  (provider-agnostic)
-├── openai-compatible.provider.ts  Vercel AI SDK: forced tool call + JSON-in-text fallback, deadline/retry/error mapping
+├── provider.ts            interface AiProvider { completeJson(…), completeText(…) }  (provider-agnostic)
+├── openai-compatible.provider.ts  Vercel AI SDK: read-only lookups, then a forced answer call; JSON-in-text fallback, deadline/retry/error mapping
 ├── prompts/               classify.ts, reply.ts, chat.ts  → exported builders returning {system, user}
-├── schemas.ts             Zod output schemas (or in contracts if the SPA needs types)
-├── (no retrieval.ts)      knowledge comes from src/knowledge (OKF bundle in context), see 15-knowledge-okf.md
-└── ai.service.ts          classifyTicket / generateReply / answerQuestion → Result<…>
+├── schemas.ts             Zod output schemas; the JSON Schema the model sees is generated from them
+├── grounding.ts           verifiedSources (quotes), inventedNumbers
+├── customer-tools.ts      list_my_tickets, get_my_ticket: read-only chat lookups
+├── reply-context.ts       the one query that decides what a draft may be based on
+├── queue.ts  jobs.ts      enqueue in the ticket's transaction / AiJobRunner
+└── ai.service.ts          classifyTicket / generateResponse / answerQuestion → Result<…>
 ```
 
 Behaviour, prompts and failure handling: [`08-ai-integration.md`](./08-ai-integration.md).
 
 ## 7. Background tasks — important gotcha
 
-`server.ts` registers `unhandledRejection`/`uncaughtException` handlers that **shut the server down**. A fire-and-forget promise that rejects will therefore kill the API. Every background task must be wrapped:
+Never start work after a response with a loose promise: a restart loses it, and a rejection reaches the `unhandledRejection` handler in `server.ts`, which **shuts the server down**.
 
-```ts
-function runInBackground(name: string, task: () => Promise<unknown>) {
-  void task().catch((cause) =>
-    appLogger
-      .wide(`background.${name}`)
-      .error(AppErrors.internal(`${name} failed`, cause))
-      .emit('error'),
-  );
-}
-```
+- Work that must happen is a row (`ai_jobs`), written in the same transaction as the thing it belongs to. After the commit, `aiJobRunner.wake()` starts it at once; a 30 s timer picks up whatever was missed.
+- A worker claims a job with `FOR UPDATE SKIP LOCKED` and a 2-minute lease, so several API processes can share the table and a crashed one only delays its job. Three attempts, 30 s and 2 min apart.
+- An edit during a run clears `claim_id`: the old run can then no longer mark the job as done, and the new text gets its own run.
+- `startMaintenance()` (`utils/maintenance.ts`) owns the timers and the hourly removal of expired idempotency keys and old sessions. `server.ts` stops it before closing the pool.
 
 ## 8. Attachments
 
-- `multer` with **disk storage** to `UPLOAD_DIR`, `limits: { fileSize: 5 * 1024 * 1024, files: 1 }`, `fileFilter` checking MIME + extension allow-list.
-- Rename to `${uuid}${ext}`; record `original_name` (sanitised: strip path separators/control chars, cap length) in DB.
-- If the DB transaction fails after the file was written, delete the file (cleanup in a `finally`/catch).
-- Download: look up attachment joined to a ticket the actor can see, then `res.download`/stream with `Content-Disposition: attachment`.
-- Make multer errors (`LIMIT_FILE_SIZE`, filter rejection) become `ValidationError` (`field: 'attachment'`).
-- `uploads/` must be in `.gitignore`.
+- Stored in **Vercel Blob** (`@vercel/blob`) behind a `BlobStorage` interface (`src/utils/storage.ts`, with `InMemoryBlobStorage` in tests). No `multer` and no local disk writes (Vercel serverless compatible).
+- **Direct browser upload (primary):** `POST /api/tickets/attachments/upload-token` validates type + size and mints a short-lived client token via `generateClientTokenFromReadWriteToken` scoped to `tickets/${customerId}/${uuid}${ext}`. The SPA uploads directly to Vercel Blob with `@vercel/blob/client` `put()` (bypassing Vercel's 4.5 MB function limit), then sends `{ pathname, originalName }` in `POST /api/tickets`. The API verifies owner prefix + authoritative size/type via `head()`.
+- **Multipart fallback:** `POST /api/tickets` also accepts `multipart/form-data` parsed in memory via Web Fetch `Response.formData()` with a hard byte cap, then uploads via `put()`.
+- Record `stored_name` = blob pathname and `original_name` (sanitised: strip path separators/control chars, cap length) in DB.
+- If the transaction fails, delete only a blob **this request** stored (multipart). A blob the browser uploaded is kept: the retry names the same one, and it may already belong to a ticket (D-39).
+- Download: look up attachment joined to a ticket the actor can see, fetch via `@vercel/blob` `get()`, and stream with `Content-Disposition: attachment`, `Cache-Control: private, no-store`, and `X-Content-Type-Options: nosniff`.
 
 ## 9. Config
 

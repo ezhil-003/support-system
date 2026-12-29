@@ -130,7 +130,7 @@ On ticket submission the AI analyses the description and suggests:
 ### C. Knowledge-base chatbot — [M]
 
 - [x] **AI-C1** Answers customer questions from predefined KB articles (examples: reset password, request refund, update account details, contact support).
-- [x] **AI-C2** Loads the relevant knowledge and generates the answer from it. Knowledge = an **OKF bundle placed in the model's context**, escalating to retrieval/RAG only if the measured gate fails — [`15-knowledge-okf.md`](./15-knowledge-okf.md) §5.3.
+- [x] **AI-C2** Loads the relevant knowledge and generates the answer from it. Knowledge = an **OKF bundle placed in the model's context** while it fits, hybrid retrieval above that — [`15-knowledge-okf.md`](./15-knowledge-okf.md) §5.
 - [x] **AI-C3** If nothing relevant exists, **say so** instead of inventing an answer (enforced in code: cited ids must exist and quoted evidence must literally appear in the cited article).
 - [x] **AI-C4** Knowledge base is an OKF v0.2 bundle with `pnpm kb:lint` and `pnpm kb:sync` (owner's design choice).
 
@@ -171,13 +171,13 @@ Suggested order by value-for-effort (details in [`13-implementation-plan.md`](./
 
 1. [ ] **ST-1** Pagination and advanced filtering _(pagination is built into the list API from day one; "advanced" = date range, assigned-to, sort)_
 2. [ ] **ST-2** Ticket assignment **and reassignment** _(assignment is mandatory; reassignment falls out of the same endpoint)_
-3. [ ] **ST-3** AI-powered ticket summarization _(the classification already produces a summary; this is the agent "TL;DR" UI)_
-4. [ ] **ST-4** Dashboard charts and analytics
-5. [ ] **ST-5** Ticket response-time tracking _(`first_response_at`, `resolved_at` columns are included from the start)_
-6. [ ] **ST-6** Docker-based deployment _(a dev `docker-compose.yml` with Postgres is recommended earlier)_
-7. [ ] **ST-7** AI response streaming (SSE)
+3. [x] **ST-3** AI-powered ticket summarization _(the classification already produces a summary; this is the agent "TL;DR" UI)_
+4. [x] **ST-4** Dashboard charts and analytics
+5. [x] **ST-5** Ticket response-time tracking _(`first_response_at`, `resolved_at` columns are included from the start)_
+6. [x] **ST-6** Docker-based deployment _(a dev `docker-compose.yml` with Postgres is recommended earlier)_
+7. [ ] **ST-7** AI response streaming (SSE) _(progress stages only, D-43)_
 8. [ ] **ST-8** Email notifications
-9. [ ] **ST-9** RAG-based retrieval / vector database — _conditional: built only if the escalation gate in [`15-knowledge-okf.md`](./15-knowledge-okf.md) §5.3 is met (D-15, D-28). Until then the OKF context strategies (`full` → `index` → shortlist) are the documented, simpler workaround._
+9. [x] **ST-9** RAG-based retrieval / vector database _(built at the owner's request, D-41)_
 
 ## 8. Deliverables — [M]
 

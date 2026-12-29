@@ -9,6 +9,7 @@ import {
 import {
   APICallError,
   generateText,
+  isStepCount,
   jsonSchema,
   RetryError,
   tool,
@@ -126,6 +127,10 @@ export class OpenAiCompatibleProvider implements AiProvider {
   async completeJson(
     req: CompleteJsonRequest,
   ): Promise<Result<{ value: unknown; usage: AiUsage }, AppError>> {
+    const lookups = Object.entries(req.tools ?? {});
+    const lookupSteps = lookups.length > 0 ? (req.maxToolSteps ?? 3) : 0;
+    const submit = { type: 'tool' as const, toolName: req.schemaName };
+
     return this.run(req, async (abortSignal) => {
       const request = generateText({
         model: this.languageModel,
@@ -136,12 +141,26 @@ export class OpenAiCompatibleProvider implements AiProvider {
         maxRetries: MAX_RETRIES,
         abortSignal,
         tools: {
+          ...Object.fromEntries(
+            lookups.map(([name, lookup]) => [
+              name,
+              tool({
+                description: lookup.description,
+                inputSchema: lookup.inputSchema,
+                execute: (input) => lookup.execute(input),
+              }),
+            ]),
+          ),
+          // No `execute`: calling it ends the loop with its input as the answer.
           [req.schemaName]: tool({
             description: `Submit the structured output for ${req.schemaName}`,
             inputSchema: jsonSchema(req.jsonSchema),
           }),
         },
-        toolChoice: { type: 'tool', toolName: req.schemaName },
+        toolChoice: lookupSteps > 0 ? 'required' : submit,
+        stopWhen: isStepCount(lookupSteps + 1),
+        prepareStep: ({ stepNumber }) =>
+          stepNumber >= lookupSteps ? { toolChoice: submit } : undefined,
       });
 
       try {

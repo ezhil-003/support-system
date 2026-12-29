@@ -27,6 +27,16 @@ const ISO_OFFSET_REGEX =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const MARKDOWN_LINK_REGEX = /\]\(([^)\s]+?\.md)(?:#[^)]*)?\)/g;
 
+/** Every other type, unknown ones included, is for agents only. */
+const CUSTOMER_TYPES = new Set(['Help Article', 'Reference']);
+const AGENT_TYPES = new Set([
+  'Skill',
+  'Playbook',
+  'Policy',
+  'Style Guide',
+  'Reply Template',
+]);
+
 const RESERVED_FILENAMES = new Set(['index.md', 'log.md']);
 const VALID_CATEGORIES = new Set<string>(TICKET_CATEGORIES);
 const VALID_STATUSES = new Set<string>(['draft', 'stable', 'deprecated']);
@@ -45,6 +55,7 @@ const rawFrontmatterSchema = z
     description: z.string().trim().min(1).optional(),
     tags: z.array(z.string().trim().min(1)).optional(),
     status: z.string().trim().optional(),
+    audience: z.enum(['customer', 'agent']).optional(),
     stale_after: z.string().trim().optional(),
     generated: actorEntrySchema.optional(),
     verified: z.union([actorEntrySchema, z.array(actorEntrySchema)]).optional(),
@@ -57,6 +68,7 @@ const KNOWN_FRONTMATTER_KEYS = new Set([
   'description',
   'tags',
   'status',
+  'audience',
   'stale_after',
   'generated',
   'verified',
@@ -257,11 +269,11 @@ export function loadBundle(
       continue;
     }
 
-    if (fm.type !== 'Help Article') {
+    if (!CUSTOMER_TYPES.has(fm.type) && !AGENT_TYPES.has(fm.type)) {
       issues.push({
         level: 'warn',
         file: relFile,
-        message: `Concept type is "${fm.type}" (expected "Help Article" for end-user content)`,
+        message: `Unknown concept type "${fm.type}": only agents will see it`,
       });
     }
 
@@ -352,6 +364,11 @@ export function loadBundle(
       title,
       description,
       type: fm.type,
+      // Frontmatter can narrow the audience, never widen it.
+      audience:
+        CUSTOMER_TYPES.has(fm.type) && fm.audience !== 'agent'
+          ? 'customer'
+          : 'agent',
       tags: fm.tags ?? [],
       category,
       status,
@@ -387,7 +404,9 @@ export function loadBundle(
     }
   }
 
-  const activeConcepts = concepts.filter((c) => c.status === 'stable');
+  const stable = concepts.filter((c) => c.status === 'stable');
+  const activeConcepts = stable.filter((c) => c.audience === 'customer');
+  const agentConcepts = stable.filter((c) => c.audience === 'agent');
   const totalTokens = activeConcepts.reduce((sum, c) => sum + c.tokens, 0);
 
   if (
@@ -406,6 +425,7 @@ export function loadBundle(
     okfVersion,
     concepts,
     activeConcepts,
+    agentConcepts,
     totalTokens,
     issues,
   });

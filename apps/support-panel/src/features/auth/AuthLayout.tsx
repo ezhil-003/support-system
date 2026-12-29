@@ -15,7 +15,7 @@ export function AuthLayout({
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-4 py-10">
       <p className="mb-6 text-center text-base font-bold">
-        {env.VITE_APP_TITLE ?? 'Support Portal'}
+        {env.VITE_APP_TITLE ?? 'PulseHook Support'}
       </p>
       <div className="border-2 border-ink bg-sheet p-6 shadow-hard sm:p-8">
         <h1 className="text-2xl font-bold">{title}</h1>

@@ -232,6 +232,39 @@ describe('AI parsing, prompt builders, grounding & service behavior', () => {
     }
   });
 
+  it('rejects a summary with an amount the ticket never gave, even on the retry', async () => {
+    let calls = 0;
+    const inventing: AiProvider = {
+      name: 'fake',
+      model: 'test-model',
+      async completeJson() {
+        calls += 1;
+        return ok({
+          value: {
+            category: 'billing',
+            priority: 'high',
+            summary: 'Customer reports a duplicate $29 charge.',
+            suggestedResolution: '1. Check the ledger. 2. Reply.',
+          },
+          usage: { inputTokens: 1, outputTokens: 1 },
+        });
+      },
+      async completeText() {
+        return ok({ text: '', usage: { inputTokens: 0, outputTokens: 0 } });
+      },
+    };
+    const service = new AiService({
+      provider: inventing,
+      knowledge: makeLoadedKnowledge(),
+    });
+    const result = await service.classifyTicket(makeActor('agent'), {
+      subject: 'Charged twice',
+      description: 'My card was charged twice.',
+    });
+    expect(calls).toBe(2);
+    expect(result.isErr()).toBe(true);
+  });
+
   it('enforces deterministic chatbot grounding, retries ungrounded evidence, and falls back safely', async () => {
     const kb = makeLoadedKnowledge('full');
 
@@ -244,9 +277,9 @@ describe('AI parsing, prompt builders, grounding & service behavior', () => {
           value: {
             answered: true,
             answer:
-              'Open the sign-in page, choose Forgot password, and follow the link within 1 hour.',
+              'Create a ticket in the Account category and we will reset your password.',
             sourceIds: ['account/reset-password', 'fake/nonexistent'],
-            evidence: ['follow the link within 1 hour'],
+            evidence: ['the support team resets it for you'],
           },
           usage: { inputTokens: 200, outputTokens: 50 },
         });

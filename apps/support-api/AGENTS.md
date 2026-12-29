@@ -30,7 +30,9 @@ AI lives in `src/ai/` and is called only from services.
 - Validate everything with strict Zod schemas from `@support-system/contracts`.
 - Respond with the envelope `{ success, data, meta? }`; shape DTOs per role in one mapper (customers never get internal notes, AI analysis, or other users' emails).
 - Enrich the wide event: `appLogger.current().business('ticket', { … })` (ids/counts only).
-- Wrap background tasks so they can never reject (a rejection triggers server shutdown — see `server.ts`).
+- Background work is a row in `ai_jobs` written in the caller's transaction, never a loose promise (docs/05 §7).
+- Read input with `validated(req, schema)` and the user with `currentUser(req)`; both throw instead of returning `undefined`.
+- Creates go through `runOnce(tx, idempotency, work)` inside the transaction that writes.
 - Write tests next to the code; use a real Postgres test DB for authorization tests and a fake `AiProvider` for AI tests.
 
 ## Don't
@@ -55,10 +57,11 @@ After editing `packages/*`: `pnpm build:packages`.
 
 ## Files to be aware of
 
-- `src/app.ts` — middleware order; `createApp()` is reusable in tests. Router mounts at `/api` (change from `/api/v1`).
+- `src/app.ts` — middleware order; `createApp()` is reusable in tests. Router mounts at `/api`.
 - `src/server.ts` — `startServer({ port, registerProcessHandlers, exitOnShutdown, databaseUrl })` for tests; graceful shutdown; process-level handlers.
 - `src/config/environment.ts` — the only place that reads `process.env`.
 - `src/utils/db.ts` — `database` singleton (`query`, `tx`, `health`); `src/utils/logger.ts` — `appLogger`.
-- `knowledge/` — the **OKF v0.2 knowledge bundle** (Markdown + YAML frontmatter). Edit articles here, run `pnpm kb:lint`; the AI reads it from memory, never from the DB. Keep the simplest strategy that passes `pnpm kb:eval`; RAG only via the gate in docs/15 §5.3 (D-15, D-28). `eval/kb-questions.json` is the golden question set.
-- `uploads/` (new, git-ignored) — attachments.
+- `knowledge/` — the **OKF v0.2 knowledge bundle** (Markdown + YAML frontmatter). Edit articles here, run `pnpm kb:lint`; article text is served from memory, the DB holds only a search index. The `type` decides who sees it (docs/15 §3.1). The whole bundle is sent while it fits, then hybrid retrieval (D-41); compare with `pnpm kb:eval` on `eval/kb-questions.json`.
+- `src/retrieval/` — embedder, chunker, indexer and hybrid search; `src/ai/tools/` — the read-only tools the model may call.
+- `src/utils/storage.ts` — Vercel Blob storage adapter (`@vercel/blob`, `BlobStorage` interface + `InMemoryBlobStorage` in tests). No local disk writes or `multer`.
 - AI = Nemotron 3.5 Lightning via an OpenAI-compatible API and the Vercel AI SDK (`src/ai/openai-compatible.provider.ts`); keep outputs Zod-validated and chat answers grounded (cited ids + verbatim evidence).

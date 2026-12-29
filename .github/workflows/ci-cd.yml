@@ -1,0 +1,321 @@
+name: CI & Deploy to Vercel
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target Vercel environment
+        type: choice
+        default: production
+        options:
+          - production
+          - preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  quality:
+    name: Lint, Format, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Build shared packages
+        run: pnpm build:packages
+
+      - name: Lint (Oxlint)
+        run: pnpm lint
+
+      - name: Format check (Oxfmt)
+        run: pnpm format:check
+
+      - name: Validate OKF knowledge bundle
+        env:
+          NODE_ENV: test
+        run: pnpm kb:lint
+
+      - name: Run test suite
+        run: pnpm test
+
+      - name: Build all apps
+        run: pnpm build
+
+  migrate:
+    name: Production DB Migrate & KB Sync
+    needs: quality
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'production')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check DB_URL configuration
+        id: check-db
+        env:
+          DB_URL: ${{ secrets.DB_URL }}
+        run: |
+          if [ -z "$DB_URL" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::DB_URL secret is not set; skipping database migrations and KB sync."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.check-db.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup workspace
+        if: steps.check-db.outputs.configured == 'true'
+        uses: ./.github/actions/setup-workspace
+
+      - name: Build shared packages
+        if: steps.check-db.outputs.configured == 'true'
+        run: pnpm build:packages
+
+      - name: Run Drizzle migrations & OKF KB sync
+        if: steps.check-db.outputs.configured == 'true'
+        env:
+          # CLI scripts only require DB_URL; NODE_ENV=test avoids requiring JWT_SECRET in GitHub Secrets.
+          NODE_ENV: test
+          DB_URL: ${{ secrets.DB_URL }}
+        run: |
+          pnpm db:migrate
+          pnpm kb:sync
+
+  deploy-api:
+    name: Build & Deploy support-api (Vercel)
+    needs: [quality, migrate]
+    if: >-
+      always() &&
+      needs.quality.result == 'success' &&
+      (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+      target: ${{ steps.target.outputs.env }}
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_API_PROJECT_ID }}
+      # Let Express handle raw request/response streams directly (no Vercel req.body helpers).
+      NODEJS_HELPERS: '0'
+    steps:
+      - name: Verify Vercel secrets
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::Missing required GitHub secrets: VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_API_PROJECT_ID."
+            exit 1
+          fi
+
+      - name: Determine target environment
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DISPATCH_ENV: ${{ inputs.environment }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET="$DISPATCH_ENV"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
+            TARGET="production"
+          else
+            TARGET="preview"
+          fi
+          echo "env=$TARGET" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel project settings & environment
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          PULL_ARGS=(--yes --environment="$TARGET_ENV" --token="$VERCEL_TOKEN")
+          if [ "$TARGET_ENV" = "preview" ] && [ -n "$HEAD_REF" ]; then
+            PULL_ARGS+=(--git-branch="$HEAD_REF")
+          fi
+          vercel pull "${PULL_ARGS[@]}"
+
+      - name: Build prebuilt artifacts for support-api
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+        run: |
+          if [ "$TARGET_ENV" = "production" ]; then
+            vercel build --prod --token="$VERCEL_TOKEN"
+          else
+            vercel build --token="$VERCEL_TOKEN"
+          fi
+
+      - name: Deploy prebuilt support-api to Vercel
+        id: deploy
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+        run: |
+          if [ "$TARGET_ENV" = "production" ]; then
+            DEPLOY_URL=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN" | tail -n 1)
+          else
+            DEPLOY_URL=$(vercel deploy --prebuilt --token="$VERCEL_TOKEN" | tail -n 1)
+          fi
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+          echo "### support-api ($TARGET_ENV)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Deployment URL: $DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-panel:
+    name: Build & Deploy support-panel (Vercel)
+    needs: [quality, migrate]
+    if: >-
+      always() &&
+      needs.quality.result == 'success' &&
+      (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+      target: ${{ steps.target.outputs.env }}
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PANEL_PROJECT_ID }}
+    steps:
+      - name: Verify Vercel secrets
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::Missing required GitHub secrets: VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PANEL_PROJECT_ID."
+            exit 1
+          fi
+
+      - name: Determine target environment
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DISPATCH_ENV: ${{ inputs.environment }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET="$DISPATCH_ENV"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
+            TARGET="production"
+          else
+            TARGET="preview"
+          fi
+          echo "env=$TARGET" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel project settings & environment
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          PULL_ARGS=(--yes --environment="$TARGET_ENV" --token="$VERCEL_TOKEN")
+          if [ "$TARGET_ENV" = "preview" ] && [ -n "$HEAD_REF" ]; then
+            PULL_ARGS+=(--git-branch="$HEAD_REF")
+          fi
+          vercel pull "${PULL_ARGS[@]}"
+
+      - name: Build prebuilt artifacts for support-panel
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+        run: |
+          if [ "$TARGET_ENV" = "production" ]; then
+            vercel build --prod --token="$VERCEL_TOKEN"
+          else
+            vercel build --token="$VERCEL_TOKEN"
+          fi
+
+      - name: Deploy prebuilt support-panel to Vercel
+        id: deploy
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+        run: |
+          if [ "$TARGET_ENV" = "production" ]; then
+            DEPLOY_URL=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN" | tail -n 1)
+          else
+            DEPLOY_URL=$(vercel deploy --prebuilt --token="$VERCEL_TOKEN" | tail -n 1)
+          fi
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+          echo "### support-panel ($TARGET_ENV)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Deployment URL: $DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  comment-preview:
+    name: Comment Preview URLs on PR
+    needs: [deploy-api, deploy-panel]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Upsert preview URLs comment
+        uses: actions/github-script@v7
+        env:
+          API_URL: ${{ needs.deploy-api.outputs.url }}
+          PANEL_URL: ${{ needs.deploy-panel.outputs.url }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+        with:
+          script: |
+            const marker = '<!-- vercel-preview-deployments -->';
+            const body = [
+              marker,
+              '### Vercel Preview Deployments',
+              '',
+              '| App | Preview URL |',
+              '| --- | --- |',
+              `| \`support-panel\` | ${process.env.PANEL_URL || '_(not deployed)_'} |`,
+              `| \`support-api\` | ${process.env.API_URL || '_(not deployed)_'} |`,
+              '',
+              `_Built on GitHub Actions for commit \`${(process.env.COMMIT_SHA || '').slice(0, 7)}\`._`,
+            ].join('\n');
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { owner, repo, issue_number, per_page: 100 },
+            );
+            const existing = comments.find((c) => c.body?.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }

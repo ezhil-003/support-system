@@ -8,14 +8,13 @@ catalog:
   '@t3-oss/env-core': ^0.13.10
   '@types/bcryptjs': ^2.4.6
   '@types/jsonwebtoken': ^9.0.9
-  '@types/multer': ^2.0.0
   '@types/node': ^24.10.0
+  '@vercel/blob': ^3.0.1
   ai: ^7.1.21
   bcryptjs: ^2.4.3
   better-result: ^3.0.1
   dotenv: ^17.2.3
   jsonwebtoken: ^9.0.2
-  multer: ^2.0.2
   oxfmt: ^0.85.0
   oxlint: ^1.100.0
   pino: ^10.1.0

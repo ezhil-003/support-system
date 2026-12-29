@@ -6,23 +6,17 @@ import {
   ticketCategorySchema,
   ticketPrioritySchema,
   ticketStatusSchema,
-  type TicketCategory,
-  type TicketPriority,
-  type TicketStatus,
 } from '@support-system/contracts';
 import { Button } from '@/components/ui/Button';
 import { SearchBox } from '@/components/ui/SearchBox';
 import { Select } from '@/components/ui/Select';
 import { agentsQuery } from '@/features/tickets/queries';
+import {
+  agentListSearch,
+  hasFilters,
+  type AgentListSearch,
+} from '@/features/tickets/search';
 import { CATEGORY_LABEL, PRIORITY_LABEL, STATUS_LABEL } from '@/lib/constants';
-
-export interface AgentFilters {
-  q: string;
-  status?: TicketStatus;
-  priority?: TicketPriority;
-  category?: TicketCategory;
-  assignedTo?: string;
-}
 
 function LabeledSelect({
   label,
@@ -52,18 +46,11 @@ export function TicketFilters({
   onChange,
   onClear,
 }: {
-  filters: AgentFilters;
-  onChange: (patch: Partial<AgentFilters>) => void;
+  filters: AgentListSearch;
+  onChange: (patch: Partial<AgentListSearch>) => void;
   onClear: () => void;
 }) {
   const agents = useQuery(agentsQuery());
-  const active = Boolean(
-    filters.q ||
-    filters.status ||
-    filters.priority ||
-    filters.category ||
-    filters.assignedTo,
-  );
 
   return (
     <div className="space-y-3 border-2 border-ink bg-sheet p-4">
@@ -119,7 +106,11 @@ export function TicketFilters({
         <LabeledSelect
           label="Assigned to"
           value={filters.assignedTo ?? ''}
-          onChange={(v) => onChange({ assignedTo: v || undefined })}
+          onChange={(v) =>
+            onChange({
+              assignedTo: agentListSearch.shape.assignedTo.parse(v),
+            })
+          }
         >
           <option value="">Anyone</option>
           <option value="me">Me</option>
@@ -131,7 +122,7 @@ export function TicketFilters({
           ))}
         </LabeledSelect>
       </div>
-      {active ? (
+      {hasFilters(filters) ? (
         <div className="flex justify-end">
           <Button size="sm" variant="ghost" onClick={onClear}>
             Clear filters

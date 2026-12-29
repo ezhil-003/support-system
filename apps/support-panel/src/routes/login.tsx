@@ -6,7 +6,7 @@ import { LoginForm } from '@/features/auth/LoginForm';
 import { getCurrentUser } from '@/features/auth/queries';
 import { roleHome } from '@/lib/constants';
 import { safeRedirect } from '@/lib/redirect';
-import { pageTitle } from '@/lib/title';
+import { pageHead } from '@/lib/title';
 
 const searchSchema = z.object({
   redirect: z.string().optional().catch(undefined),
@@ -15,7 +15,11 @@ const searchSchema = z.object({
 
 export const Route = createFileRoute('/login')({
   validateSearch: searchSchema,
-  head: () => ({ meta: [{ title: pageTitle('Sign in') }] }),
+  head: () =>
+    pageHead(
+      'Sign in',
+      'Sign in to follow your support tickets or answer them as an agent.',
+    ),
   beforeLoad: async ({ context }) => {
     const user = await getCurrentUser(context.queryClient);
     if (user) throw redirect({ to: roleHome(user.role) });

@@ -10,6 +10,7 @@ import config from '@/config/environment.js';
 import knowledgeService from '@/knowledge/knowledge.service.js';
 import database, { initDatabase } from '@/utils/db.js';
 import appLogger from '@/utils/logger.js';
+import { startMaintenance } from '@/utils/maintenance.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 const KEEP_ALIVE_TIMEOUT_MS = 65_000;
@@ -170,6 +171,7 @@ export async function startServer(
   server.requestTimeout = REQUEST_TIMEOUT_MS;
 
   let shuttingDown = false;
+  let stopMaintenance: (() => void) | undefined;
 
   const shutdown = async (signal: string, exitCode = 0): Promise<void> => {
     if (shuttingDown) return;
@@ -198,6 +200,7 @@ export async function startServer(
     forceTimer.unref();
 
     let finalExitCode = exitCode;
+    stopMaintenance?.();
 
     try {
       await closeHttpServer(server);
@@ -293,6 +296,10 @@ export async function startServer(
     .outcome('success')
     .emit('info');
 
+  if (dbResult.value.status === 'connected') {
+    stopMaintenance = startMaintenance();
+  }
+
   // 4. Register process lifecycle & fatal error handlers
   if (registerProcessHandlers) {
     process.once('SIGINT', () => {
@@ -301,14 +308,16 @@ export async function startServer(
     process.once('SIGTERM', () => {
       void shutdown('SIGTERM', 0);
     });
-    process.once('unhandledRejection', (reason) => {
+    // `on`, not `once`: a second error while draining would otherwise kill the
+    // process before the shutdown finishes. shutdown() itself only runs once.
+    process.on('unhandledRejection', (reason) => {
       appLogger
         .wide('process.unhandled_rejection')
         .error(AppErrors.internal('Unhandled promise rejection', reason))
         .emit('error');
       void shutdown('unhandledRejection', 1);
     });
-    process.once('uncaughtException', (error) => {
+    process.on('uncaughtException', (error) => {
       appLogger
         .wide('process.uncaught_exception')
         .error(AppErrors.internal('Uncaught exception', error))

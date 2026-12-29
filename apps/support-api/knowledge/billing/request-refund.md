@@ -4,12 +4,12 @@ title: How to request a refund
 description: Who can get a refund, the time limit, and how to ask for one.
 tags: [refund, billing, payment, charge, money-back]
 status: stable
-generated: { by: claude-code/sonnet-5.5, at: 2026-12-28T00:00:00Z }
+generated: { by: claude-code/sonnet-5.6, at: 2026-12-30T00:00:00Z }
 ---
 
 # Who can get a refund
 
-You can ask for a refund within 14 days of the charge. Duplicate charges and charges made after a cancellation are always refunded.
+You can ask for a refund within 14 days of the charge. Duplicate charges and charges made after a cancellation are always refunded. This applies to monthly and annual PulseHook plans.
 
 # How to request one
 

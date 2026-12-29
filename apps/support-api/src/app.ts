@@ -32,6 +32,22 @@ export function createApp(options?: CreateAppOptions): Express {
   instance.set('trust proxy', config.isProduction ? 1 : false);
   instance.set('shuttingDown', false);
 
+  // Wide-event structured logging (captures all requests including errors)
+  instance.use(appLogger.middleware());
+
+  // Security & Performance
+  instance.use(helmet());
+  instance.use(compression());
+
+  // Before anything that can answer by itself, so a browser can read a 429 or 503.
+  instance.use(
+    cors({
+      origin: config.clientUrl,
+      credentials: true,
+      exposedHeaders: ['x-request-id', 'retry-after', 'idempotency-replayed'],
+    }),
+  );
+
   // Reject new requests while draining during graceful shutdown
   instance.use((_req, res, next) => {
     if (instance.get('shuttingDown') === true) {
@@ -48,12 +64,6 @@ export function createApp(options?: CreateAppOptions): Express {
     next();
   });
 
-  // Wide-event structured logging (captures all requests including errors)
-  instance.use(appLogger.middleware());
-
-  // Security & Performance
-  instance.use(helmet());
-  instance.use(compression());
   instance.use(
     createGlobalLimiter({
       max: options?.rateLimit?.globalMax,
@@ -61,16 +71,7 @@ export function createApp(options?: CreateAppOptions): Express {
     }),
   );
 
-  // CORS
-  instance.use(
-    cors({
-      origin: config.clientUrl,
-      credentials: true,
-      exposedHeaders: ['x-request-id', 'retry-after', 'idempotency-replayed'],
-    }),
-  );
-
-  // Body Parsing (attachments use multer, not JSON)
+  // Body parsing (multipart is parsed by the ticket upload middleware)
   instance.use(express.json({ limit: '100kb' }));
   instance.use(express.urlencoded({ extended: true, limit: '100kb' }));
 

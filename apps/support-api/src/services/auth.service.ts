@@ -27,6 +27,11 @@ import {
 } from '@support-system/result';
 import type { AuthenticatedUser } from '@/types/express.d.ts';
 import database from '@/utils/db.js';
+import {
+  runOnce,
+  type IdempotencyRequest,
+  type Replayable,
+} from '@/utils/idempotency.js';
 import { signSessionToken } from '@/utils/jwt.js';
 import {
   hashPassword,
@@ -70,51 +75,49 @@ function truncateMetadata(
 export const authService = {
   async register(
     input: RegisterRequest,
-  ): Promise<Result<RegisterResponseData, AppError>> {
+    idempotency?: IdempotencyRequest,
+  ): Promise<Result<Replayable<RegisterResponseData>, AppError>> {
     const email = input.email.trim().toLowerCase();
+    // Hashed before the transaction: bcrypt is slow and would hold it open.
     const passwordHash = await hashPassword(input.password);
 
-    // ACID insert: rely on PostgreSQL UNIQUE(email) constraint to prevent
-    // concurrent registration race conditions. Public signup always forces role='customer'.
-    const inserted = await database.tx(async (tx) => {
-      const [created] = await tx
-        .insert(users)
-        .values({
-          name: input.name.trim(),
-          email,
-          passwordHash,
-          role: 'customer',
-        })
-        .returning({
-          id: users.id,
-          name: users.name,
-          email: users.email,
-          role: users.role,
-          createdAt: users.createdAt,
-        });
+    // UNIQUE(email) decides concurrent sign-ups. Public registration always
+    // creates a customer.
+    const result = await database.tx(
+      async (tx) =>
+        runOnce(tx, idempotency, async () => {
+          const [created] = await tx
+            .insert(users)
+            .values({
+              name: input.name.trim(),
+              email,
+              passwordHash,
+              role: 'customer',
+            })
+            .returning({
+              id: users.id,
+              name: users.name,
+              email: users.email,
+              role: users.role,
+              createdAt: users.createdAt,
+            });
+          if (!created) {
+            throw AppErrors.internal('Failed to create user record');
+          }
+          return { user: toPublicUser(created) };
+        }),
+      'auth.register',
+    );
 
-      return created;
-    }, 'auth.register');
-
-    if (inserted.isErr()) {
-      if (isPgUniqueViolation(inserted.error)) {
-        return err(
-          AppErrors.conflict('An account with this email already exists', {
-            resource: 'user',
-            field: 'email',
-          }),
-        );
-      }
-      return inserted;
+    if (result.isErr() && isPgUniqueViolation(result.error)) {
+      return err(
+        AppErrors.conflict('An account with this email already exists', {
+          resource: 'user',
+          field: 'email',
+        }),
+      );
     }
-
-    if (!inserted.value) {
-      return err(AppErrors.internal('Failed to create user record'));
-    }
-
-    return ok({
-      user: toPublicUser(inserted.value),
-    });
+    return result;
   },
 
   async login(

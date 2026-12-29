@@ -124,14 +124,11 @@ function DeleteDialog({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
-  const remove = useDeleteTicket(ticketId);
+  const remove = useDeleteTicket(ticketId, () => navigate({ to: '/customer' }));
 
   function confirm() {
     remove.mutate(undefined, {
-      onSuccess: async () => {
-        toast.success('Ticket deleted');
-        await navigate({ to: '/customer', search: {} });
-      },
+      onSuccess: () => toast.success('Ticket deleted'),
       onError: (error) => {
         toast.error(userMessage(error, "We couldn't delete that ticket."));
         onClose();

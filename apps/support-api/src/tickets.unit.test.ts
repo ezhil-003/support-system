@@ -1,15 +1,11 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTicketRequestSchema } from '@support-system/contracts';
 import { createApp } from '@/app.js';
-import config from '@/config/environment.js';
 import errorHandler from '@/middlewares/errorHandler.js';
 import { optionalTicketAttachment } from '@/middlewares/upload.js';
-import { getValidatedBody, validate } from '@/middlewares/validate.js';
+import { validate, validated } from '@/middlewares/validate.js';
 import { startServer } from '@/server.js';
 import {
   buildPaginationMeta,
@@ -17,12 +13,17 @@ import {
   escapeLikePattern,
 } from '@/utils/pagination.js';
 import {
-  resolveSafeUploadPath,
+  buildAttachmentPathname,
+  InMemoryBlobStorage,
+  isOwnedAttachmentPathname,
+  isSafeStoredPathname,
+  resetBlobStorage,
   sanitizeOriginalFilename,
+  setBlobStorage,
   validateAttachmentType,
 } from '@/utils/storage.js';
 
-describe('tickets security, pagination, storage & upload unit tests', () => {
+describe('tickets security, pagination, blob storage & upload unit tests', () => {
   it('computes pagination offsets, totals, and escapes LIKE wildcards', () => {
     expect(calculateOffset(1, 10)).toBe(0);
     expect(calculateOffset(3, 25)).toBe(50);
@@ -41,7 +42,7 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
     expect(escapeLikePattern('100%_off\\deal')).toBe('100\\%\\_off\\\\deal');
   });
 
-  it('sanitizes filenames, validates MIME+extension match, and blocks traversal', () => {
+  it('sanitizes filenames, validates MIME+extension match, and enforces scoped blob pathnames', () => {
     expect(sanitizeOriginalFilename('../../etc/passwd')).toBe('passwd');
     expect(sanitizeOriginalFilename('  my\u0000report\n.pdf  ')).toBe(
       'myreport.pdf',
@@ -51,10 +52,19 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
     expect(validateAttachmentType('image/png', 'shot.PNG')).toEqual({
       ok: true,
       extension: '.png',
+      mimeType: 'image/png',
+    });
+    expect(
+      validateAttachmentType('text/plain; charset=utf-8', 'notes.txt'),
+    ).toEqual({
+      ok: true,
+      extension: '.txt',
+      mimeType: 'text/plain',
     });
     expect(validateAttachmentType('application/pdf', 'invoice.pdf')).toEqual({
       ok: true,
       extension: '.pdf',
+      mimeType: 'application/pdf',
     });
     expect(validateAttachmentType('application/x-msdownload', 'x.exe').ok).toBe(
       false,
@@ -62,7 +72,22 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
     // Extension mismatch against MIME is rejected
     expect(validateAttachmentType('image/png', 'disguised.pdf').ok).toBe(false);
 
-    expect(() => resolveSafeUploadPath('../outside.txt')).toThrow();
+    const customerA = randomUUID();
+    const customerB = randomUUID();
+    const ownedPath = buildAttachmentPathname(customerA, '.pdf');
+    expect(isOwnedAttachmentPathname(customerA, ownedPath)).toBe(true);
+    expect(isOwnedAttachmentPathname(customerB, ownedPath)).toBe(false);
+    expect(
+      isOwnedAttachmentPathname(customerA, `tickets/${customerA}/../evil.pdf`),
+    ).toBe(false);
+    expect(
+      isOwnedAttachmentPathname(customerA, `tickets/${customerA}/custom.exe`),
+    ).toBe(false);
+
+    expect(isSafeStoredPathname(ownedPath)).toBe(true);
+    expect(isSafeStoredPathname('../outside.txt')).toBe(false);
+    expect(isSafeStoredPathname('/leading/slash.txt')).toBe(false);
+    expect(isSafeStoredPathname('https://evil.example/file.txt')).toBe(false);
   });
 
   describe('unauthenticated access across all protected routes', () => {
@@ -76,6 +101,7 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
       { method: 'POST', path: '/api/auth/logout-all' },
       { method: 'GET', path: '/api/tickets' },
       { method: 'POST', path: '/api/tickets' },
+      { method: 'POST', path: '/api/tickets/attachments/upload-token' },
       { method: 'GET', path: '/api/tickets/stats' },
       { method: 'GET', path: `/api/tickets/${sampleId}` },
       { method: 'PUT', path: `/api/tickets/${sampleId}` },
@@ -139,32 +165,43 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
     });
   });
 
-  describe('multipart attachment upload & orphan cleanup', () => {
-    let tempUploadDir: string;
-    const originalUploadDir = config.upload.dir;
+  describe('in-memory multipart attachment parsing without disk writes', () => {
+    const memoryStorage = new InMemoryBlobStorage('private');
 
-    beforeAll(() => {
-      tempUploadDir = mkdtempSync(join(tmpdir(), 'support-uploads-test-'));
-      (config.upload as { dir: string }).dir = tempUploadDir;
+    beforeEach(() => {
+      memoryStorage.clear();
+      setBlobStorage(memoryStorage);
     });
 
     afterAll(() => {
-      (config.upload as { dir: string }).dir = originalUploadDir;
-      rmSync(tempUploadDir, { recursive: true, force: true });
+      resetBlobStorage();
     });
 
-    it('accepts valid upload, rejects disallowed types, and cleans up files on body validation failure', async () => {
+    it('accepts valid multipart uploads in memory and rejects invalid types, empty files, extra files, and invalid bodies without storing blobs', async () => {
       const uploadApp = express();
       uploadApp.post(
         '/upload',
         optionalTicketAttachment,
         validate({ body: createTicketRequestSchema }),
-        (req, res) => {
-          const body = getValidatedBody<{ subject: string }>(req);
+        async (req, res) => {
+          const body = validated(req, createTicketRequestSchema);
+          let storedPathname: string | null = null;
+          if (req.uploadedAttachment) {
+            const pathname = buildAttachmentPathname(
+              '00000000-0000-0000-0000-000000000001',
+              '.txt',
+            );
+            const stored = await memoryStorage.put({
+              pathname,
+              body: req.uploadedAttachment.buffer,
+              contentType: req.uploadedAttachment.mimeType,
+            });
+            storedPathname = stored.pathname;
+          }
           res.status(201).json({
             success: true,
             data: {
-              storedName: req.file?.filename ?? null,
+              storedPathname,
               subject: body.subject,
             },
           });
@@ -182,7 +219,7 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
       });
 
       try {
-        // 1. Disallowed type -> 400 and 0 files on disk
+        // 1. Disallowed type -> 400 and 0 blobs stored
         const badTypeForm = new FormData();
         badTypeForm.append('subject', 'Valid ticket subject');
         badTypeForm.append(
@@ -199,9 +236,28 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
           { method: 'POST', body: badTypeForm },
         );
         expect(badTypeRes.status).toBe(400);
-        expect(readdirSync(tempUploadDir)).toHaveLength(0);
+        expect(memoryStorage.listPathnames()).toHaveLength(0);
 
-        // 2. Valid attachment + invalid body -> 400 and uploaded file cleaned up!
+        // 2. Empty file -> 400 and 0 blobs stored
+        const emptyFileForm = new FormData();
+        emptyFileForm.append('subject', 'Valid ticket subject');
+        emptyFileForm.append(
+          'description',
+          'This is a valid description with enough characters.',
+        );
+        emptyFileForm.append(
+          'attachment',
+          new Blob([], { type: 'text/plain' }),
+          'empty.txt',
+        );
+        const emptyRes = await fetch(
+          `http://127.0.0.1:${running.port}/upload`,
+          { method: 'POST', body: emptyFileForm },
+        );
+        expect(emptyRes.status).toBe(400);
+        expect(memoryStorage.listPathnames()).toHaveLength(0);
+
+        // 3. Valid attachment + invalid body -> 400 and 0 blobs stored (never uploaded!)
         const badBodyForm = new FormData();
         badBodyForm.append('subject', 'x');
         badBodyForm.append('description', 'short');
@@ -215,11 +271,9 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
           { method: 'POST', body: badBodyForm },
         );
         expect(badBodyRes.status).toBe(400);
-        // Allow async best-effort unlink to complete
-        await new Promise((r) => setTimeout(r, 50));
-        expect(readdirSync(tempUploadDir)).toHaveLength(0);
+        expect(memoryStorage.listPathnames()).toHaveLength(0);
 
-        // 3. Valid attachment + valid body -> 201 and random UUID filename
+        // 4. Valid attachment + valid body -> 201 and scoped UUID pathname in blob storage
         const okForm = new FormData();
         okForm.append('subject', 'Billing receipt attached');
         okForm.append(
@@ -239,10 +293,14 @@ describe('tickets security, pagination, storage & upload unit tests', () => {
         });
         expect(okRes.status).toBe(201);
         const okBody = (await okRes.json()) as {
-          data: { storedName: string; subject: string };
+          data: { storedPathname: string; subject: string };
         };
-        expect(okBody.data.storedName).toMatch(/^[0-9a-f-]{36}\.txt$/);
-        expect(readdirSync(tempUploadDir)).toContain(okBody.data.storedName);
+        expect(okBody.data.storedPathname).toMatch(
+          /^tickets\/00000000-0000-0000-0000-000000000001\/[0-9a-f-]{36}\.txt$/,
+        );
+        expect(memoryStorage.listPathnames()).toContain(
+          okBody.data.storedPathname,
+        );
       } finally {
         await running.shutdown('test', 0);
       }

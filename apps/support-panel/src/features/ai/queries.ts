@@ -1,12 +1,15 @@
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type {
-  ChatRequest,
-  ClassifyTicketRequest,
-  GenerateResponseRequest,
-} from '@support-system/contracts';
+import type { ClassifyTicketRequest } from '@support-system/contracts';
 import { ticketKeys } from '@/features/tickets/queries';
 import { ApiError } from '@/lib/api/errors';
-import { classifyTicket, generateResponse, sendChatMessage } from './api';
+import {
+  classifyTicket,
+  generateResponse,
+  sendChatMessage,
+  summarizeTicket,
+  type OnStage,
+} from './api';
 
 export function formatAiErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -42,14 +45,35 @@ export function useClassifyTicket(ticketIdToInvalidate?: string) {
   });
 }
 
-export function useGenerateResponse() {
-  return useMutation({
-    mutationFn: (input: GenerateResponseRequest) => generateResponse(input),
+const STAGE_LABEL: Record<string, string> = {
+  searching: 'Searching the help articles…',
+  looking_up: 'Looking something up…',
+  writing: 'Writing…',
+  checking: 'Checking the sources…',
+};
+
+/** A mutation whose server reports the step it is on. */
+function useStagedMutation<TInput, TData>(
+  run: (input: TInput, onStage: OnStage) => Promise<TData>,
+) {
+  const [stage, setStage] = useState<string | null>(null);
+  const mutation = useMutation({
+    mutationFn: (input: TInput) => {
+      setStage(null);
+      return run(input, setStage);
+    },
   });
+  return { ...mutation, stageLabel: stage ? STAGE_LABEL[stage] : undefined };
+}
+
+export function useGenerateResponse() {
+  return useStagedMutation(generateResponse);
 }
 
 export function useAiChat() {
-  return useMutation({
-    mutationFn: (input: ChatRequest) => sendChatMessage(input),
-  });
+  return useStagedMutation(sendChatMessage);
+}
+
+export function useSummarizeTicket() {
+  return useMutation({ mutationFn: summarizeTicket });
 }

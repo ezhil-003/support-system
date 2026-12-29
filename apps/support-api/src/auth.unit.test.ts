@@ -9,7 +9,7 @@ import {
 } from '@support-system/contracts';
 import { authorize } from '@/middlewares/authorize.js';
 import errorHandler from '@/middlewares/errorHandler.js';
-import { validate } from '@/middlewares/validate.js';
+import { validate, validated } from '@/middlewares/validate.js';
 import { startServer } from '@/server.js';
 import {
   constantTimeHashEquals,
@@ -78,19 +78,18 @@ describe('auth security primitives, validation & RBAC middleware', () => {
     const testApp = express();
     testApp.use(express.json());
 
+    const labelSchema = z.strictObject({ label: z.string().trim().min(2) });
     testApp.post(
       '/test/:id',
       validate({
         headers: z.object({ 'x-client-version': z.string().min(1) }).loose(),
         params: idParamSchema,
         query: paginationQuerySchema,
-        body: z.strictObject({ label: z.string().trim().min(2) }),
+        body: labelSchema,
       }),
       (req, res) => {
-        const validated = req.validated;
-        const params = validated?.params as { id: string };
-        const query = validated?.query as { page: number };
-        const body = validated?.body as { label: string };
+        // A schema this route never checked is refused, not trusted.
+        expect(() => validated(req, z.object({ id: z.string() }))).toThrow();
         sendValidated(
           res,
           200,
@@ -100,9 +99,9 @@ describe('auth security primitives, validation & RBAC middleware', () => {
             label: z.string(),
           }),
           {
-            id: params.id,
-            page: query.page,
-            label: body.label,
+            id: validated(req, idParamSchema).id,
+            page: validated(req, paginationQuerySchema).page,
+            label: validated(req, labelSchema).label,
           },
         );
       },

@@ -12,6 +12,8 @@ export interface ApiRequest {
   query?: Record<string, QueryValue>;
   signal?: AbortSignal;
   timeout?: number;
+  /** Lets the API recognise a retry of the same write. */
+  idempotencyKey?: string;
 }
 
 export interface ApiResult<T> {
@@ -134,6 +136,9 @@ export async function api<T>(
           ? { json: init.body }
           : {}),
       signal: init.signal,
+      ...(init.idempotencyKey
+        ? { headers: { 'idempotency-key': init.idempotencyKey } }
+        : {}),
       ...(init.timeout !== undefined ? { timeout: init.timeout } : {}),
     });
   } catch (cause) {
@@ -156,6 +161,98 @@ export async function api<T>(
       code: 'UNKNOWN',
       message: 'Unexpected response from the server',
     });
+  }
+}
+
+export interface StreamRequest {
+  body: unknown;
+  timeout: number;
+  /** Called for each step the server reports while it works. */
+  onStage?: (stage: string) => void;
+}
+
+interface StreamError {
+  code?: string;
+  message?: string;
+  retryAfterSeconds?: number;
+}
+
+const STREAM_ERROR_STATUS: Record<string, number> = {
+  RATE_LIMITED: 429,
+  EXTERNAL_SERVICE_ERROR: 502,
+};
+
+/** One `event:` and `data:` block of a server-sent event stream. */
+function parseEvent(block: string) {
+  const event = /^event: (.*)$/m.exec(block)?.[1];
+  const data = /^data: (.*)$/m.exec(block)?.[1];
+  return event && data ? { event, data: JSON.parse(data) as unknown } : null;
+}
+
+/** Reads progress events until the `result` or `error` one. */
+export async function readProgress<T>(
+  body: ReadableStream<Uint8Array>,
+  onStage?: (stage: string) => void,
+): Promise<T> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    // `stream` keeps a character split across two chunks in one piece.
+    buffer += value ? decoder.decode(value, { stream: true }) : '';
+    const blocks = buffer.split('\n\n');
+    buffer = blocks.pop() ?? '';
+    for (const block of blocks) {
+      const parsed = parseEvent(block);
+      if (parsed?.event === 'stage') {
+        onStage?.((parsed.data as { stage: string }).stage);
+      } else if (parsed?.event === 'result') {
+        // Read to the end: cancelling shows the request as failed.
+        while (!(await reader.read()).done);
+        return parsed.data as T;
+      } else if (parsed?.event === 'error') {
+        const error = parsed.data as StreamError;
+        const code = error.code ?? 'UNKNOWN';
+        throw new ApiError({
+          status: STREAM_ERROR_STATUS[code] ?? 500,
+          code,
+          message: error.message ?? 'Request failed',
+          retryAfterSeconds: error.retryAfterSeconds,
+        });
+      }
+    }
+    if (done) {
+      throw new ApiError({
+        status: 0,
+        code: 'NETWORK_ERROR',
+        message: 'The connection closed before an answer arrived',
+      });
+    }
+  }
+}
+
+/** A POST whose progress is reported while the server works on it. */
+export async function apiStream<T>(
+  path: string,
+  init: StreamRequest,
+): Promise<T> {
+  // ky's own timeout stops at the headers; this one covers the whole stream.
+  const signal = AbortSignal.timeout(init.timeout);
+  try {
+    const response = await http.post(path.replace(/^\/+/, ''), {
+      json: init.body,
+      headers: { accept: 'text/event-stream' },
+      timeout: false,
+      signal,
+    });
+    if (!response.body) throw new Error('No response body');
+    return await readProgress<T>(response.body, init.onStage);
+  } catch (cause) {
+    // An abort here is only ever the timeout, which is a network failure.
+    const error = normalizeError(cause);
+    handleUnauthorized(path, error);
+    throw error;
   }
 }
 

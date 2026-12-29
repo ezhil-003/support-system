@@ -5,8 +5,10 @@ import type {
   ClassifyTicketResponseData,
   GenerateResponseData,
   GenerateResponseRequest,
+  SummarizeTicketRequest,
+  SummarizeTicketResponseData,
 } from '@support-system/contracts';
-import { api } from '@/lib/api/client';
+import { api, apiStream } from '@/lib/api/client';
 
 const AI_REQUEST_TIMEOUT_MS = 60_000;
 
@@ -22,23 +24,35 @@ export async function classifyTicket(
   ).data;
 }
 
-export async function generateResponse(
+export type OnStage = (stage: string) => void;
+
+export function generateResponse(
   input: GenerateResponseRequest,
+  onStage?: OnStage,
 ): Promise<GenerateResponseData> {
-  return (
-    await api<GenerateResponseData>('/ai/generate-response', {
-      method: 'POST',
-      body: input,
-      timeout: AI_REQUEST_TIMEOUT_MS,
-    })
-  ).data;
+  return apiStream<GenerateResponseData>('/ai/generate-response', {
+    body: input,
+    timeout: AI_REQUEST_TIMEOUT_MS,
+    onStage,
+  });
 }
 
-export async function sendChatMessage(
+export function sendChatMessage(
   input: ChatRequest,
+  onStage?: OnStage,
 ): Promise<ChatResponseData> {
+  return apiStream<ChatResponseData>('/ai/chat', {
+    body: input,
+    timeout: AI_REQUEST_TIMEOUT_MS,
+    onStage,
+  });
+}
+
+export async function summarizeTicket(
+  input: SummarizeTicketRequest,
+): Promise<SummarizeTicketResponseData> {
   return (
-    await api<ChatResponseData>('/ai/chat', {
+    await api<SummarizeTicketResponseData>('/ai/summarize-ticket', {
       method: 'POST',
       body: input,
       timeout: AI_REQUEST_TIMEOUT_MS,

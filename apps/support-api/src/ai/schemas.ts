@@ -2,83 +2,88 @@ import { z } from 'zod';
 import {
   TICKET_CATEGORIES,
   TICKET_PRIORITIES,
+  TICKET_SENTIMENTS,
 } from '@support-system/contracts';
+
+/** The validator and the schema the model sees are the same definition. */
+export function toModelSchema(schema: z.ZodType): Record<string, unknown> {
+  const { $schema: _dialect, ...rest } = z.toJSONSchema(schema);
+  return rest;
+}
 
 export const classificationOutputSchema = z.strictObject({
   category: z.enum(TICKET_CATEGORIES),
   priority: z.enum(TICKET_PRIORITIES),
-  summary: z.string().trim().min(1).max(400),
-  suggestedResolution: z.string().trim().min(1).max(1200),
+  summary: z
+    .string()
+    .trim()
+    .min(1)
+    .max(400)
+    .describe('1-2 neutral sentences summarizing the customer issue'),
+  suggestedResolution: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1200)
+    .describe('1-4 short actionable steps for the support agent'),
+  // Optional: a triage without it is still worth having.
+  sentiment: z.enum(TICKET_SENTIMENTS).optional(),
 });
 
 export type ClassificationOutput = z.infer<typeof classificationOutputSchema>;
 
-export const CLASSIFICATION_JSON_SCHEMA: Record<string, unknown> = {
-  type: 'object',
-  properties: {
-    category: {
-      type: 'string',
-      enum: [...TICKET_CATEGORIES],
-      description: 'Ticket category',
-    },
-    priority: {
-      type: 'string',
-      enum: [...TICKET_PRIORITIES],
-      description: 'Ticket priority',
-    },
-    summary: {
-      type: 'string',
-      maxLength: 400,
-      description: '1-2 neutral sentences summarizing the customer issue',
-    },
-    suggestedResolution: {
-      type: 'string',
-      maxLength: 1200,
-      description: '1-4 short actionable steps for the support agent',
-    },
-  },
-  required: ['category', 'priority', 'summary', 'suggestedResolution'],
-};
+export const CLASSIFICATION_JSON_SCHEMA = toModelSchema(
+  classificationOutputSchema,
+);
 
 export const chatOutputSchema = z.strictObject({
-  answered: z.boolean(),
-  answer: z.string().trim().max(1200),
-  sourceIds: z.array(z.string().trim().min(1).max(200)).max(4),
-  evidence: z.array(z.string().trim().min(8).max(300)).max(4),
+  answered: z
+    .boolean()
+    .describe('True only if the articles or a ticket lookup answer this'),
+  answer: z
+    .string()
+    .trim()
+    .max(1200)
+    .describe('Short friendly plain-text reply, or empty if unanswered'),
+  sourceIds: z
+    .array(z.string().trim().min(1).max(200))
+    .max(4)
+    .describe('Ids of the articles used from <knowledge>'),
+  evidence: z
+    // Models often quote every step of a list. Extra quotes are harmless: a
+    // source still needs one that really appears in it.
+    .array(z.string().trim().min(8).max(300))
+    .max(12)
+    .describe('One phrase copied word for word from each cited article'),
+  ticketIds: z
+    .array(z.string().trim().max(64))
+    .max(4)
+    .optional()
+    .describe('Ids of the tickets the answer talks about, from a lookup'),
 });
 
-export type ChatOutput = z.infer<typeof chatOutputSchema>;
+export const CHAT_JSON_SCHEMA = toModelSchema(chatOutputSchema);
 
-export const CHAT_JSON_SCHEMA: Record<string, unknown> = {
-  type: 'object',
-  properties: {
-    answered: {
-      type: 'boolean',
-      description:
-        'True only if the provided knowledge articles answer the question',
-    },
-    answer: {
-      type: 'string',
-      maxLength: 1200,
-      description:
-        'Short friendly plain-text reply, or empty string if unanswered',
-    },
-    sourceIds: {
-      type: 'array',
-      items: { type: 'string' },
-      maxItems: 4,
-      description: 'IDs of the articles used from <knowledge>',
-    },
-    evidence: {
-      type: 'array',
-      items: { type: 'string' },
-      maxItems: 4,
-      description:
-        '1-3 verbatim phrases copied word for word from cited articles',
-    },
-  },
-  required: ['answered', 'answer', 'sourceIds', 'evidence'],
-};
+export const draftOutputSchema = z.strictObject({
+  reply: z.string().trim().min(1).max(4000).describe('The full reply text'),
+  articleIds: z
+    .array(z.string().trim().min(1).max(200))
+    .max(8)
+    .describe('Ids of the articles whose facts the reply uses, or empty'),
+});
+
+export const DRAFT_JSON_SCHEMA = toModelSchema(draftOutputSchema);
+
+export const summaryOutputSchema = z.strictObject({
+  summary: z
+    .string()
+    .trim()
+    .min(1)
+    .max(900)
+    .describe('At most 100 words: problem, what was done, what is pending'),
+});
+
+export const SUMMARY_JSON_SCHEMA = toModelSchema(summaryOutputSchema);
 
 const PROMPT_LEAK_MARKERS = [
   '<thread>',
@@ -90,6 +95,11 @@ const PROMPT_LEAK_MARKERS = [
   '<agent_instructions>',
   'submit_classification',
   'submit_answer',
+  'submit_draft',
+  '<customer_history>',
+  '<guidance>',
+  '<style_guide>',
+  '<messages>',
   'select_articles',
   '<|',
   '<think>',
@@ -100,6 +110,14 @@ const ROLE_PREFIX_LINE_REGEX = /^(?:system|assistant)\s*:/im;
 
 export function stripHtmlTags(text: string): string {
   return text.replace(/<\/?[a-zA-Z][^>]*>/g, '').trim();
+}
+
+/** Answers are shown as plain text, where Markdown markers are just noise. */
+export function toPlainText(text: string): string {
+  return stripHtmlTags(text)
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '');
 }
 
 export function validateAndSanitizeDraft(
@@ -122,7 +140,7 @@ export function validateAndSanitizeDraft(
     };
   }
 
-  let cleaned = stripHtmlTags(rawText);
+  let cleaned = toPlainText(rawText);
   if (cleaned.length === 0) {
     return { ok: false, reason: 'Draft is empty' };
   }

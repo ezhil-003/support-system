@@ -1,6 +1,3 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, inArray, tickets, users } from '@support-system/db';
@@ -9,6 +6,11 @@ import config from '@/config/environment.js';
 import { startServer, type RunningServer } from '@/server.js';
 import database from '@/utils/db.js';
 import { hashPassword } from '@/utils/password.js';
+import {
+  InMemoryBlobStorage,
+  resetBlobStorage,
+  setBlobStorage,
+} from '@/utils/storage.js';
 
 const integrationDbUrl =
   config.testDatabaseUrl ??
@@ -19,8 +21,7 @@ describe.skipIf(!integrationDbUrl)(
   () => {
     let running: RunningServer | undefined;
     let dbReady = false;
-    let tempUploadDir = '';
-    const originalUploadDir = config.upload.dir;
+    const blobStorage = new InMemoryBlobStorage('private');
     const createdUserIds: string[] = [];
     const createdTicketIds: string[] = [];
 
@@ -29,8 +30,8 @@ describe.skipIf(!integrationDbUrl)(
         return;
       }
 
-      tempUploadDir = mkdtempSync(join(tmpdir(), 'support-tickets-int-'));
-      (config.upload as { dir: string }).dir = tempUploadDir;
+      blobStorage.clear();
+      setBlobStorage(blobStorage);
 
       const app = createApp({
         port: 0,
@@ -71,10 +72,8 @@ describe.skipIf(!integrationDbUrl)(
       if (running) {
         await running.shutdown('test', 0);
       }
-      (config.upload as { dir: string }).dir = originalUploadDir;
-      if (tempUploadDir) {
-        rmSync(tempUploadDir, { recursive: true, force: true });
-      }
+      blobStorage.clear();
+      resetBlobStorage();
     });
 
     async function createAndLoginUser(
@@ -253,10 +252,126 @@ describe.skipIf(!integrationDbUrl)(
       );
       expect(downloadRes.status).toBe(200);
       expect(downloadRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(downloadRes.headers.get('cache-control')).toBe(
+        'private, no-store',
+      );
       expect(downloadRes.headers.get('content-disposition')).toContain(
         'attachment;',
       );
       expect(await downloadRes.text()).toBe('March receipt: $49 x 2');
+
+      // 4b. Direct Vercel Blob client-upload flow (upload-token -> blob put -> JSON create)
+      const tokenRes = await fetch(
+        `${baseUrl}/tickets/attachments/upload-token`,
+        {
+          method: 'POST',
+          headers: authHeaders(customerA.token, {
+            'content-type': 'application/json',
+          }),
+          body: JSON.stringify({
+            filename: 'direct-upload.txt',
+            mimeType: 'text/plain',
+            sizeBytes: 24,
+          }),
+        },
+      );
+      expect(tokenRes.status).toBe(200);
+      const tokenBody = (await tokenRes.json()) as {
+        data: { pathname: string; access: string; clientToken: string };
+      };
+      expect(tokenBody.data.pathname).toMatch(
+        new RegExp(`^tickets/${customerA.id}/[0-9a-f-]{36}\\.txt$`),
+      );
+      await blobStorage.put({
+        pathname: tokenBody.data.pathname,
+        body: Buffer.from('Direct blob bytes: hello'),
+        contentType: 'text/plain',
+      });
+
+      // Customer B cannot hijack Customer A's uploaded blob pathname
+      const hijackRes = await fetch(`${baseUrl}/tickets`, {
+        method: 'POST',
+        headers: authHeaders(customerB.token, {
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify({
+          subject: 'Trying to steal attachment',
+          description: 'Customer B referencing Customer A blob pathname.',
+          attachment: {
+            pathname: tokenBody.data.pathname,
+            originalName: 'direct-upload.txt',
+          },
+        }),
+      });
+      expect(hijackRes.status).toBe(400);
+
+      // Customer A attaches their own uploaded blob via JSON
+      const directTicketRes = await fetch(`${baseUrl}/tickets`, {
+        method: 'POST',
+        headers: authHeaders(customerA.token, {
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify({
+          subject: 'Direct Vercel Blob ticket',
+          description: 'Created after uploading file directly to Vercel Blob.',
+          attachment: {
+            pathname: tokenBody.data.pathname,
+            originalName: 'direct-upload.txt',
+          },
+        }),
+      });
+      expect(directTicketRes.status).toBe(201);
+      const directTicketBody = (await directTicketRes.json()) as {
+        data: {
+          ticket: {
+            id: string;
+            attachments: Array<{ id: string; sizeBytes: number }>;
+          };
+        };
+      };
+      const directTicketId = directTicketBody.data.ticket.id;
+      createdTicketIds.push(directTicketId);
+      expect(directTicketBody.data.ticket.attachments).toHaveLength(1);
+      expect(directTicketBody.data.ticket.attachments[0]!.sizeBytes).toBe(24);
+
+      // Re-attaching the same blob pathname returns 409 and preserves the blob
+      const reuseRes = await fetch(`${baseUrl}/tickets`, {
+        method: 'POST',
+        headers: authHeaders(customerA.token, {
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify({
+          subject: 'Duplicate attachment reference',
+          description: 'Attempting to reuse the same blob pathname twice.',
+          attachment: {
+            pathname: tokenBody.data.pathname,
+            originalName: 'direct-upload.txt',
+          },
+        }),
+      });
+      expect(reuseRes.status).toBe(409);
+
+      const directDownload = await fetch(
+        `${baseUrl}/tickets/${directTicketId}/attachments/${directTicketBody.data.ticket.attachments[0]!.id}`,
+        { headers: authHeaders(customerA.token) },
+      );
+      expect(directDownload.status).toBe(200);
+      expect(await directDownload.text()).toBe('Direct blob bytes: hello');
+
+      // Delete direct-upload ticket and confirm its blob is cleaned up
+      expect(
+        (
+          await fetch(`${baseUrl}/tickets/${directTicketId}`, {
+            method: 'DELETE',
+            headers: authHeaders(customerA.token),
+          })
+        ).status,
+      ).toBe(204);
+      const directIdx = createdTicketIds.indexOf(directTicketId);
+      if (directIdx !== -1) createdTicketIds.splice(directIdx, 1);
+      expect(blobStorage.listPathnames()).not.toContain(
+        tokenBody.data.pathname,
+      );
 
       // 5. Customer A edits own 'new' ticket, but cannot touch agent-only keys (403)
       const custForbiddenPut = await fetch(`${baseUrl}/tickets/${ticketId}`, {
@@ -504,13 +619,13 @@ describe.skipIf(!integrationDbUrl)(
         ).status,
       ).toBe(400);
 
-      // 10. Agent deletes ticket -> 204 and cleans up attachment file from disk
+      // 10. Agent deletes ticket -> 204 and cleans up attachment blob from storage
       const deleteRes = await fetch(`${baseUrl}/tickets/${ticketId}`, {
         method: 'DELETE',
         headers: authHeaders(agent.token),
       });
       expect(deleteRes.status).toBe(204);
-      expect(readdirSync(tempUploadDir)).toHaveLength(0);
+      expect(blobStorage.listPathnames()).toHaveLength(0);
 
       // Remove from cleanup list since already deleted
       const idx = createdTicketIds.indexOf(ticketId);

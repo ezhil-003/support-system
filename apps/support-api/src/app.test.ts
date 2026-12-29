@@ -138,6 +138,10 @@ describe('support-api', () => {
       );
       expect(rateLimitedRes.status).toBe(429);
       expect(rateLimitedRes.headers.get('retry-after')).toBeTruthy();
+      // Without this a browser reports a network error instead of the 429.
+      expect(
+        rateLimitedRes.headers.get('access-control-allow-origin'),
+      ).toBeTruthy();
       const rateLimitedBody = (await rateLimitedRes.json()) as {
         success: boolean;
         error: { code: string };

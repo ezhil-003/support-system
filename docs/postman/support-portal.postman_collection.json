@@ -240,6 +240,21 @@
           }
         },
         {
+          "name": "POST Request Attachment Upload Token (Customer)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"march-receipt.pdf\",\n  \"mimeType\": \"application/pdf\",\n  \"sizeBytes\": 128400\n}"
+            },
+            "url": "{{baseUrl}}/api/tickets/attachments/upload-token"
+          }
+        },
+        {
           "name": "GET Download Attachment",
           "request": {
             "method": "GET",

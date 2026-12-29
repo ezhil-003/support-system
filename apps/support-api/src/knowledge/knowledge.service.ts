@@ -1,8 +1,12 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ok, type AppError, type Result } from '@support-system/result';
-import type { AiProvider } from '@/ai/provider.js';
+import type { AiProvider, AiUsage } from '@/ai/provider.js';
 import config from '@/config/environment.js';
+import {
+  createArticleRetriever,
+  type ArticleRetriever,
+} from '@/retrieval/articles.js';
 import appLogger from '@/utils/logger.js';
 import { loadBundle } from './bundle.js';
 import {
@@ -27,15 +31,29 @@ export function resolveKnowledgeDir(configuredDir = config.kb.dir): string {
 export interface KnowledgeContextResult {
   concepts: KnowledgeConcept[];
   strategy: KnowledgeStrategy;
+  /** What the selection call cost, when the strategy makes one. */
+  usage?: AiUsage;
 }
+
+export interface KnowledgeServiceOptions {
+  retriever?: ArticleRetriever;
+}
+
+/** Articles retrieval puts in a prompt. */
+const RETRIEVE_LIMIT = 3;
 
 export class KnowledgeService {
   private bundle: KnowledgeBundle | undefined;
   private activeStrategy: KnowledgeStrategy = 'full';
+  private readonly retriever: ArticleRetriever;
+
+  constructor(options?: KnowledgeServiceOptions) {
+    this.retriever = options?.retriever ?? createArticleRetriever();
+  }
 
   load(options?: {
     dir?: string;
-    strategy?: 'auto' | 'full' | 'index';
+    strategy?: 'auto' | KnowledgeStrategy;
     budgetTokens?: number;
   }): KnowledgeBundle | undefined {
     const dir = options?.dir ?? resolveKnowledgeDir();
@@ -55,11 +73,12 @@ export class KnowledgeService {
     }
 
     this.bundle = loaded.value;
+    // A bundle too big for the prompt is searched, not sent.
     this.activeStrategy =
       configuredStrategy === 'auto'
         ? loaded.value.totalTokens <= budgetTokens
           ? 'full'
-          : 'index'
+          : 'rag'
         : configuredStrategy;
 
     appLogger
@@ -67,6 +86,7 @@ export class KnowledgeService {
       .business('knowledge', {
         status: 'loaded',
         concepts: loaded.value.activeConcepts.length,
+        agent_concepts: loaded.value.agentConcepts.length,
         total_concepts: loaded.value.concepts.length,
         tokens: loaded.value.totalTokens,
         strategy: this.activeStrategy,
@@ -82,19 +102,42 @@ export class KnowledgeService {
     this.bundle = bundle;
     this.activeStrategy =
       strategy ??
-      (bundle.totalTokens <= config.kb.contextBudgetTokens ? 'full' : 'index');
+      (bundle.totalTokens <= config.kb.contextBudgetTokens ? 'full' : 'rag');
   }
 
   getBundle(): KnowledgeBundle | undefined {
     return this.bundle;
   }
 
+  /** Customer-facing articles: the only ones a chat answer may come from. */
   getActiveConcepts(): readonly KnowledgeConcept[] {
     return this.bundle?.activeConcepts ?? [];
   }
 
+  /** Skills, policies and playbooks. Never pass these to a customer. */
+  getAgentConcepts(): readonly KnowledgeConcept[] {
+    return this.bundle?.agentConcepts ?? [];
+  }
+
   getStrategy(): KnowledgeStrategy {
     return this.activeStrategy;
+  }
+
+  /** Best matches among the customer-facing articles; empty when none fit. */
+  async search(
+    question: string,
+    limit = RETRIEVE_LIMIT,
+  ): Promise<Result<KnowledgeConcept[] | null, AppError>> {
+    const active = this.getActiveConcepts();
+    const found = await this.retriever(
+      question,
+      active.map((c) => c.id),
+      limit,
+    );
+    if (found.isErr()) return found;
+    if (found.value === null) return ok(null);
+    const byId = new Map(active.map((c) => [c.id, c]));
+    return ok(found.value.ids.flatMap((id) => byId.get(id) ?? []));
   }
 
   async contextFor(
@@ -106,12 +149,21 @@ export class KnowledgeService {
     if (active.length === 0) {
       return ok({ concepts: [], strategy: this.activeStrategy });
     }
+    const everything = ok({
+      concepts: [...active],
+      strategy: 'full' as const,
+    });
 
-    if (this.activeStrategy === 'full' || !provider) {
-      return ok({
-        concepts: [...active],
-        strategy: 'full',
-      });
+    if (this.activeStrategy === 'rag') {
+      const found = await this.search(question);
+      if (found.isOk() && found.value !== null) {
+        return ok({ concepts: found.value, strategy: 'rag' });
+      }
+      // Search is down: a slower, costlier answer beats none.
+      const total = active.reduce((sum, c) => sum + c.tokens, 0);
+      if (total <= budgetTokens || !provider) return everything;
+    } else if (this.activeStrategy === 'full' || !provider) {
+      return everything;
     }
 
     const selectionResult = await provider.completeJson({
@@ -127,10 +179,16 @@ export class KnowledgeService {
     if (selectionResult.isErr()) {
       return selectionResult;
     }
+    const { usage } = selectionResult.value;
+    const none = ok({
+      concepts: [],
+      strategy: 'index' as const,
+      usage,
+    });
 
     const parsed = selectArticlesSchema.safeParse(selectionResult.value.value);
     if (!parsed.success) {
-      return ok({ concepts: [], strategy: 'index' });
+      return none;
     }
 
     const byId = new Map(active.map((c) => [c.id, c]));
@@ -148,13 +206,14 @@ export class KnowledgeService {
     }
 
     if (selected.length === 0) {
-      return ok({ concepts: [], strategy: 'index' });
+      return none;
     }
 
     const expanded = expandOneHopLinks(selected, active, budgetTokens);
     return ok({
       concepts: expanded,
       strategy: 'index',
+      usage,
     });
   }
 }

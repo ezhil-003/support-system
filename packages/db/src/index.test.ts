@@ -1,3 +1,4 @@
+import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { db, users } from './index.js';
 
@@ -25,5 +26,17 @@ describe('@support-system/db', () => {
     if (queryResult.isErr()) {
       expect(queryResult.error.operation).toBe('users.list');
     }
+  });
+
+  it('reports a dropped idle connection instead of crashing the process', () => {
+    const pool = new pg.Pool();
+    const seen: string[] = [];
+    db()
+      .withPoolErrorHandler((error) => seen.push(error.message))
+      .fromPool(pool);
+
+    // EventEmitter throws here when nobody listens for 'error'.
+    pool.emit('error', new Error('terminating connection'), {} as never);
+    expect(seen).toEqual(['terminating connection']);
   });
 });

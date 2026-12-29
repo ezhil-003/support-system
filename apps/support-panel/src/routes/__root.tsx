@@ -13,38 +13,49 @@ import { TanStackDevtools } from '@tanstack/react-devtools';
 
 import { Button, buttonClass } from '@/components/ui/Button';
 import { Toaster } from '@/components/ui/Toast';
-import { pageTitle } from '@/lib/title';
+import { APP_NAME } from '@/lib/title';
 
 import '../styles.css';
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   {
-    head: () => ({ meta: [{ title: pageTitle('Help desk') }] }),
+    head: () => ({ meta: [{ title: APP_NAME }] }),
     component: RootComponent,
     errorComponent: RootError,
     notFoundComponent: NotFound,
   },
 );
 
-/** Deepest matched route's `head` title wins; the static index.html title is the fallback. */
-function useDocumentTitle() {
+/**
+ * The deepest route's title and description win. They update the tags that
+ * index.html already ships for crawlers and link previews; `<HeadContent />`
+ * would add a second set next to them.
+ */
+function useDocumentHead() {
   const title = useRouterState({
-    select: (state) =>
-      state.matches
-        .flatMap((match) => match.meta ?? [])
-        .filter((tag): tag is { title: string } =>
-          Boolean(tag && 'title' in tag && tag.title),
-        )
-        .map((tag) => tag.title)
-        .at(-1),
+    select: ({ matches }) =>
+      matches.flatMap((m) => m.meta ?? []).findLast((tag) => tag?.title)?.title,
   });
+  const description = useRouterState({
+    select: ({ matches }) =>
+      matches
+        .flatMap((m) => m.meta ?? [])
+        .findLast((tag) => tag?.name === 'description')?.content,
+  });
+
   useEffect(() => {
     if (title) document.title = title;
   }, [title]);
+  useEffect(() => {
+    if (!description) return;
+    document
+      .querySelector('meta[name="description"]')
+      ?.setAttribute('content', description);
+  }, [description]);
 }
 
 function RootComponent() {
-  useDocumentTitle();
+  useDocumentHead();
   return (
     <>
       <Outlet />
@@ -107,7 +118,7 @@ function NotFound() {
       body="That address doesn't match any page here."
     >
       <Link to="/" className={buttonClass('primary')}>
-        Go to my tickets
+        Go to the start page
       </Link>
     </Screen>
   );

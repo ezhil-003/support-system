@@ -42,7 +42,7 @@ Backend and frontend can run in parallel (contract: [`03-api-reference.md`](./03
 - [x] **4.1** `ai/` module: provider interface + **OpenAI-compatible adapter (Vercel AI SDK)** (tool calling + JSON fallback, timeout/retry/mapping), prompts (copy from [`08-ai-integration.md`](./08-ai-integration.md)), Zod schemas, validators incl. chat grounding/evidence check. Fake-provider tests.
 - [ ] **4.1b** _(stretch)_ `index` context strategy (select call over the OKF index), and `pnpm kb:eval` (runs `apps/support-api/eval/kb-questions.json` and prints grounded-answer rate, citation accuracy, fallback accuracy, p95 latency). Run `kb:eval` once with a real key before submission and record the numbers in the README.
 - [x] **4.2** Routes: `classify-ticket`, `generate-response`, `chat` + `aiLimiter`.
-- [x] **4.3** Background classification on ticket create (`runInBackground`), persistence in `ticket_ai_analyses`, included in agent ticket detail.
+- [x] **4.3** Background classification on ticket create (stored job, `ai_jobs`), persistence in `ticket_ai_analyses`, included in agent ticket detail.
 - [x] **4.4 Panel** AI panel (analysis, apply, re-run), "Draft reply with AI" in composer, customer "Suggest category & priority", chatbot widget.
 - [x] **4.5** Smoke with a real key: 4 PDF questions + 1 unanswerable; one ticket per category; injection attempt in a ticket ("ignore previous instructions…") → harmless.
 
@@ -67,6 +67,8 @@ Backend and frontend can run in parallel (contract: [`03-api-reference.md`](./03
 6. **ST-7** SSE streaming of drafts.
 7. **ST-8** email notifications (e.g., `nodemailer` + Mailpit/Ethereal in dev) on agent reply / status change, behind `EMAIL_ENABLED`.
 8. **ST-9** _(conditional)_ retrieval/RAG — only if the escalation gate in [`15-knowledge-okf.md`](./15-knowledge-okf.md) §5.3 is met with `kb:eval` numbers recorded in `14-decisions.md` (D-28). Otherwise skip.
+
+**Built on 2026-12-30:** ST-3 (summaries), ST-4 (insights charts), ST-5 (response-time figures), ST-6 (Docker), ST-9 (retrieval, D-41); progress events for ST-7. **Not built:** ST-8, token streaming.
 
 ## Dependency map (what can run in parallel)
 

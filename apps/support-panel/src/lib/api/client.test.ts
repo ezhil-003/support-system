@@ -5,7 +5,7 @@ vi.mock('@/env', () => ({ env: { VITE_API_URL: 'http://api.test/' } }));
 let token: string | null = null;
 vi.mock('@/features/auth/storage', () => ({ getToken: () => token }));
 
-const { api, setUnauthorizedHandler } = await import('./client');
+const { api, readProgress, setUnauthorizedHandler } = await import('./client');
 const { ApiError } = await import('./errors');
 
 function json(
@@ -80,6 +80,18 @@ describe('api client (ky)', () => {
       'application/json',
     );
     expect(sentBody).toBe('{"email":"a@b.co"}');
+  });
+
+  it('sends an Idempotency-Key only when given one', async () => {
+    fetchMock.mockImplementation(async () =>
+      json(200, { success: true, data: {} }),
+    );
+    await api('/tickets', { method: 'POST', body: {}, idempotencyKey: 'k1' });
+    await api('/tickets', { method: 'POST', body: {} });
+    const sent = [0, 1].map((i) =>
+      sentRequest(fetchMock, i).headers.get('idempotency-key'),
+    );
+    expect(sent).toEqual(['k1', null]);
   });
 
   it('leaves FormData to the browser (multipart boundary)', async () => {
@@ -182,5 +194,43 @@ describe('api client (ky)', () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     const result = await api<void>('/tickets/1', { method: 'DELETE' });
     expect(result.data).toBeUndefined();
+  });
+});
+
+describe('readProgress', () => {
+  const stream = (chunks: string[]) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) {
+          controller.enqueue(new TextEncoder().encode(chunk));
+        }
+        controller.close();
+      },
+    });
+
+  it('reports stages and returns the result, however it is split', async () => {
+    const stages: string[] = [];
+    const result = await readProgress<{ answer: string }>(
+      stream([
+        'event: stage\ndata: {"stage":"search',
+        'ing"}\n\nevent: result\ndata: {"answer":"ok"}\n\n',
+      ]),
+      (stage) => stages.push(stage),
+    );
+    expect(stages).toEqual(['searching']);
+    expect(result).toEqual({ answer: 'ok' });
+  });
+
+  it('turns an error event, or a cut connection, into an ApiError', async () => {
+    await expect(
+      readProgress(
+        stream([
+          'event: error\ndata: {"code":"RATE_LIMITED","message":"Slow down","retryAfterSeconds":5}\n\n',
+        ]),
+      ),
+    ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 5 });
+    await expect(
+      readProgress(stream(['event: stage\ndata: {"stage":"writing"}\n\n'])),
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
   });
 });

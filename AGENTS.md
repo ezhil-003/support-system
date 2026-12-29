@@ -7,6 +7,8 @@
 
 A machine-test project: an **AI-powered customer support portal**.
 
+The business it serves is **PulseHook**, a fictional subscription webhook-delivery service (D-47). The portal is only its help desk: the PulseHook dashboard itself is not part of this repo. Articles, prompts and demo data must stay consistent with that.
+
 - **Customers** register, log in, raise support tickets (with optional attachment), track status/priority, read the conversation, send follow-ups, and ask an AI chatbot questions answered from a knowledge base.
 - **Support agents** see a dashboard (ticket counts), search/filter/paginate tickets, assign tickets, change status, reply, write internal notes, and use AI to classify tickets and **draft** replies (a human always reviews, edits and sends — AI never sends anything by itself).
 
@@ -18,14 +20,14 @@ Source of truth for the requirements: the assessment PDF, transcribed and traced
 
 The mandatory features are implemented. Check the code and [`13-implementation-plan.md`](./docs/13-implementation-plan.md) before assuming something is missing.
 
-| Area                 | State                                                                                                                                                              |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `apps/support-api`   | Auth with DB-backed sessions, RBAC, tickets, messages, internal notes, attachments, stats, agents, AI routes, OKF knowledge loader                                 |
-| `apps/support-panel` | Auth, customer and agent pages, AI panels and chatbot (TanStack Router/Query/Form/Table, ky)                                                                       |
-| `packages/*`         | `result`, `logger`, `db` (schema, migration, seed), `contracts`, `env`                                                                                             |
-| AI model             | **Nemotron 3.5 Lightning** via any OpenAI-compatible API (Vercel AI SDK), behind an `AiProvider` interface ([`08-ai-integration.md`](./docs/08-ai-integration.md)) |
-| Tests                | Vitest. Database tests are skipped unless `TEST_DB_URL` or `RUN_DB_INTEGRATION=true` is set                                                                        |
-| Not done             | Stretch items (`index` strategy evaluation, `pnpm kb:eval`), deployment, fresh-clone check                                                                         |
+| Area                 | State                                                                                                                                                                                                 |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/support-api`   | Auth with DB-backed sessions, RBAC, tickets, messages, internal notes, attachments, stats, agents, AI routes and job queue, OKF knowledge loader, hybrid retrieval, model tools, summaries, analytics |
+| `apps/support-panel` | Landing page, auth, customer and agent pages, AI panels and chatbot, insights page (TanStack Router/Query/Form/Table, ky)                                                                             |
+| `packages/*`         | `result`, `logger`, `db` (schema, migration, seed), `contracts`, `env`                                                                                                                                |
+| AI model             | **Nemotron 3.5 Lightning** via any OpenAI-compatible API (Vercel AI SDK), behind an `AiProvider` interface ([`08-ai-integration.md`](./docs/08-ai-integration.md))                                    |
+| Tests                | Vitest. Database tests are skipped unless `TEST_DB_URL` or `RUN_DB_INTEGRATION=true` is set                                                                                                           |
+| Not done             | Email notifications, token-by-token streaming, deployment, fresh-clone check                                                                                                                          |
 
 ## 3. Doc map — what to read for which task
 
@@ -65,7 +67,7 @@ These come straight from the assessment's security and AI requirements. Violatin
 7. Secrets (DB URL, JWT secret, AI keys) live only in environment variables. `.env` is git-ignored. Never hardcode, never log, never commit. Never print the contents of a real `.env` into chat/logs.
 8. Error responses never contain stack traces (outside development), SQL, tokens, secrets, or raw upstream AI errors. `5xx` responses use a generic message.
 
-**AI** 9. AI output is **never sent automatically**. `generate-response` returns a draft only; a human agent edits and sends it through the normal messages endpoint. 10. Every AI output is validated (Zod schema, enum membership, length caps, grounding check) before it is stored or returned. 11. The chatbot answers **only** from the knowledge-base articles (the OKF bundle in `apps/support-api/knowledge/`). No relevant article → say so; never invent an answer. Citations are verified in code (cited ids must exist, quoted evidence must literally appear in the article). **Use the simplest knowledge strategy that works** (whole bundle in context → OKF index selection → deterministic shortlist); retrieval/RAG with embeddings is a last resort that is only allowed after the measured gate in [`15-knowledge-okf.md`](./docs/15-knowledge-okf.md) §5.3 fails. 12. Ticket text and chat input are untrusted. They are delimited in the prompt and the model is told to treat them as data. AI output is rendered as plain text in the UI (never `dangerouslySetInnerHTML`). 13. AI failures (timeout, 429, 5xx, invalid output) must be handled: ticket creation still succeeds; the UI shows a clear message and a retry.
+**AI** 9. AI output is **never sent automatically**. `generate-response` returns a draft only; a human agent edits and sends it through the normal messages endpoint. 10. Every AI output is validated (Zod schema, enum membership, length caps, grounding check) before it is stored or returned. 11. The chatbot answers **only** from the customer-facing knowledge-base articles (the OKF bundle in `apps/support-api/knowledge/`) and, for a customer, from **read-only** lookups of that customer's own tickets (D-37). No model tool writes anything. No relevant article or ticket → say so; never invent an answer. Citations are verified in code (cited ids must exist, quoted evidence must literally appear in the article). Internal guidance and other people's tickets never reach a customer's prompt. The whole bundle is sent while it fits the budget; hybrid retrieval (D-41) takes over above it. 12. Ticket text and chat input are untrusted. They are delimited in the prompt and the model is told to treat them as data. AI output is rendered as plain text in the UI (never `dangerouslySetInnerHTML`). 13. AI failures (timeout, 429, 5xx, invalid output) must be handled: ticket creation still succeeds; the UI shows a clear message and a retry.
 
 ## 5. Repository layout
 
@@ -106,7 +108,8 @@ pnpm db:push             # dev-only shortcut; do not use for the committed schem
 pnpm db:studio
 pnpm kb:lint             # validate the OKF knowledge bundle (see docs/15)
 pnpm kb:sync             # project the bundle into the knowledge_base table
-pnpm kb:eval             # run the golden-question set against the knowledge strategy (planned; gates any RAG escalation)
+pnpm kb:index            # build the search index (articles and resolved tickets)
+pnpm kb:eval             # compare knowledge strategies on the golden set (`retrieval` = search only, free)
 ```
 
 Before declaring any task done run: `pnpm lint && pnpm format:check && pnpm test && pnpm build`.

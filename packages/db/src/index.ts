@@ -1,7 +1,9 @@
 import {
   AppErrors,
   err,
+  isAppError,
   ok,
+  type AppError,
   type DatabaseError,
   type Result,
 } from '@support-system/result';
@@ -14,11 +16,16 @@ export type DatabaseClient = NodePgDatabase<typeof schema>;
 export type DatabaseTransaction = Parameters<
   Parameters<DatabaseClient['transaction']>[0]
 >[0];
-export type DbLogger = (entry: {
+
+/** One finished `query()` or `tx()` call. Never carries SQL text or values. */
+export interface DbOperationEntry {
   operation: string;
-  query?: string;
-  params?: unknown[];
-}) => void;
+  kind: 'query' | 'transaction';
+  durationMs: number;
+  ok: boolean;
+}
+export type DbOperationLogger = (entry: DbOperationEntry) => void;
+export type DbPoolErrorHandler = (error: Error) => void;
 
 export interface DatabaseConnectOptions extends Omit<
   PoolConfig,
@@ -30,59 +37,41 @@ export interface DatabaseConnectOptions extends Omit<
 export class DatabaseBuilder {
   private poolInstance?: pg.Pool;
   private clientInstance?: DatabaseClient;
-  private logHandler?: DbLogger;
+  private operationLogger?: DbOperationLogger;
+  private poolErrorHandler?: DbPoolErrorHandler;
 
   connect(
     connectionString: string,
     options?: Omit<PoolConfig, 'connectionString'>,
   ): this {
-    this.poolInstance = new pg.Pool({
-      connectionString,
-      max: options?.max ?? 10,
-      idleTimeoutMillis: options?.idleTimeoutMillis ?? 30_000,
-      connectionTimeoutMillis: options?.connectionTimeoutMillis ?? 5_000,
-      ...options,
-    });
-    this.clientInstance = drizzle(this.poolInstance, {
-      schema,
-      logger: this.logHandler
-        ? {
-            logQuery: (query, params) => {
-              this.logHandler?.({ operation: 'db.query', query, params });
-            },
-          }
-        : false,
-    });
-    return this;
+    return this.fromPool(
+      new pg.Pool({
+        connectionString,
+        max: 10,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 5_000,
+        ...options,
+      }),
+    );
   }
 
   fromPool(pool: pg.Pool): this {
+    // Without a listener, one dropped idle connection (a database restart)
+    // is an unhandled 'error' event and ends the process. The pool already
+    // discards that client, so reporting it is enough.
+    pool.on('error', (error) => this.poolErrorHandler?.(error));
     this.poolInstance = pool;
-    this.clientInstance = drizzle(pool, {
-      schema,
-      logger: this.logHandler
-        ? {
-            logQuery: (query, params) => {
-              this.logHandler?.({ operation: 'db.query', query, params });
-            },
-          }
-        : false,
-    });
+    this.clientInstance = drizzle(pool, { schema });
     return this;
   }
 
-  withLogger(handler: DbLogger): this {
-    this.logHandler = handler;
-    if (this.poolInstance) {
-      this.clientInstance = drizzle(this.poolInstance, {
-        schema,
-        logger: {
-          logQuery: (query, params) => {
-            handler({ operation: 'db.query', query, params });
-          },
-        },
-      });
-    }
+  withLogger(handler: DbOperationLogger): this {
+    this.operationLogger = handler;
+    return this;
+  }
+
+  withPoolErrorHandler(handler: DbPoolErrorHandler): this {
+    this.poolErrorHandler = handler;
     return this;
   }
 
@@ -143,30 +132,28 @@ export class DatabaseBuilder {
   async query<T>(
     fn: (client: DatabaseClient, dbSchema: typeof schema) => Promise<T>,
     operation = 'query',
-  ): Promise<Result<T, DatabaseError>> {
-    if (!this.clientInstance) {
-      return err(
-        AppErrors.database('Database client is not initialized', {
-          operation,
-        }),
-      );
-    }
-    try {
-      return ok(await fn(this.clientInstance, schema));
-    } catch (cause) {
-      return err(
-        AppErrors.database(`Database operation "${operation}" failed`, {
-          operation,
-          cause,
-        }),
-      );
-    }
+  ): Promise<Result<T, AppError>> {
+    return this.run('query', operation, (client) => fn(client, schema));
   }
 
+  /**
+   * Any throw rolls back. An `AppError` thrown inside comes back unchanged, so a
+   * business rule can stop a transaction halfway and still give its own answer.
+   */
   async tx<T>(
     fn: (tx: DatabaseTransaction, dbSchema: typeof schema) => Promise<T>,
     operation = 'transaction',
-  ): Promise<Result<T, DatabaseError>> {
+  ): Promise<Result<T, AppError>> {
+    return this.run('transaction', operation, (client) =>
+      client.transaction((trx) => fn(trx, schema)),
+    );
+  }
+
+  private async run<T>(
+    kind: DbOperationEntry['kind'],
+    operation: string,
+    exec: (client: DatabaseClient) => Promise<T>,
+  ): Promise<Result<T, AppError>> {
     if (!this.clientInstance) {
       return err(
         AppErrors.database('Database client is not initialized', {
@@ -174,13 +161,26 @@ export class DatabaseBuilder {
         }),
       );
     }
+    const start = performance.now();
+    const report = (succeeded: boolean) =>
+      this.operationLogger?.({
+        operation,
+        kind,
+        durationMs: Math.round((performance.now() - start) * 10) / 10,
+        ok: succeeded,
+      });
     try {
-      return ok(
-        await this.clientInstance.transaction(async (trx) => fn(trx, schema)),
-      );
+      const value = await exec(this.clientInstance);
+      report(true);
+      return ok(value);
     } catch (cause) {
+      if (isAppError(cause)) {
+        report(true);
+        return err(cause);
+      }
+      report(false);
       return err(
-        AppErrors.database(`Database transaction "${operation}" failed`, {
+        AppErrors.database(`Database ${kind} "${operation}" failed`, {
           operation,
           cause,
         }),
@@ -260,4 +260,6 @@ export {
   lt,
   lte,
   count,
+  cosineDistance,
+  type SQL,
 } from 'drizzle-orm';

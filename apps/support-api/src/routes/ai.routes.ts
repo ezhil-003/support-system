@@ -4,6 +4,7 @@ import {
   chatRequestSchema,
   classifyTicketRequestSchema,
   generateResponseRequestSchema,
+  summarizeTicketRequestSchema,
 } from '@support-system/contracts';
 import type { AiService } from '@/ai/ai.service.js';
 import { createAiController } from '@/controllers/ai.controller.js';
@@ -40,6 +41,16 @@ export function createAiRouter(options?: AiRouterOptions): Router {
       body: generateResponseRequestSchema,
     }),
     controller.generateResponse,
+  );
+
+  router.post(
+    '/summarize-ticket',
+    authorize('agent'),
+    validate({
+      headers: authenticatedJsonHeadersSchema,
+      body: summarizeTicketRequestSchema,
+    }),
+    controller.summarizeTicket,
   );
 
   router.post(

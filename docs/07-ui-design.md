@@ -77,11 +77,15 @@ Test at 360, 768, 1280 widths. No horizontal page scroll at any width (tables sc
 
 ## 5. Screens
 
+### 5.0 Landing `/` (signed-out visitors)
+
+Explains what the portal does and how it is built, with the product itself as evidence: a hero with a real-looking ticket, the journey of one ticket (what happens / what makes it safe), the design decisions (usual way / our way / why), and what the AI may not do. All copy is in `features/landing/content.ts`; a row may only claim what the code does. No statistics, logos or testimonials. A signed-in visitor goes straight to their role home.
+
 ### 5.1 Login `/login`
 
 ```
 ┌───────────────────────────────┐
-│        Support Portal         │
+│       PulseHook Support       │
 │  Sign in to your account      │
 │  Email    [______________]    │
 │  Password [______________] [show] │   (icon button, not an emoji)
@@ -170,9 +174,15 @@ Right (side panel, stacked cards):
 
 Mobile: right column stacks **above** the conversation as collapsible sections (Details expanded, others collapsed).
 
+### 5.7a Agent insights `/agent/insights`
+
+Nav item "Insights". Ticket figures (waiting for a first answer, average first response and resolution), tickets per day, by status, category and priority; AI tokens per day, per feature (with calls answered free) and the unanswered questions. One series per chart, values labelled, table view for each.
+
+On the agent ticket page: a **Summary** card, a **Similar resolved tickets** card, and a suggested assignee with an Assign button. On the new-ticket form: help articles that may answer the question, shown before the customer submits.
+
 ### 5.8 Chatbot widget (customer pages)
 
-Floating round button (bottom-right, `z-50`, `aria-label="Open help chat"`). Panel `w-96 h-[32rem]` on `sm+`, full-screen sheet on mobile. Header "Help assistant" + close. Messages list (`role="log"`, `aria-live="polite"`), assistant bubbles show "Sources: …" chips. Input at bottom with send button; Enter sends, Shift+Enter newline. Suggested prompt chips on first open: "How can I reset my password?", "How can I request a refund?", "How can I update my account details?", "How can I contact customer support?". If `answered=false`: fallback text + "Create a ticket" button. Footer note: "AI answers are based on our help articles."
+Floating round button (bottom-right, `z-50`, `aria-label="Open help chat"`). Panel `w-96 h-[32rem]` on `sm+`, full-screen sheet on mobile. Header "Help assistant" + close. Messages list (`role="log"`, `aria-live="polite"`), assistant bubbles show "Sources: …" chips. Input at bottom with send button; Enter sends, Shift+Enter newline. Suggested prompt chips on first open: "Why are my webhook deliveries failing?", "What do the Pro and Business plans include?", "How can I request a refund?", "How can I reset my password?", "What is the status of my latest ticket?". Answers about the customer's own tickets show those tickets as links with their status. If `answered=false`: fallback text + "Create a ticket" button. Footer note: "AI answers are based on our help articles."
 
 ### 5.9 Global states
 
@@ -197,7 +207,7 @@ Build these first; everything else composes them. All support `className` merge,
 | `Skeleton`, `Spinner`         | loading states                                                                                                                                           |
 | `EmptyState`, `ErrorState`    | message + optional action/retry                                                                                                                          |
 | `Table`                       | semantic `<table>` with `<th scope>`; responsive wrapper; sortable header buttons with `aria-sort`                                                       |
-| `Pagination`                  | prev/next + page numbers, shows "Showing 11–20 of 42", keyboard accessible                                                                               |
+| `Pagination`                  | prev/next + page numbers as links (the next page loads on hover, opens in a new tab), shows "Showing 11–20 of 42", keyboard accessible                   |
 | `FileInput`                   | accessible label, shows selected file, validates type/size                                                                                               |
 
 Icons: use one inline-SVG icon set consistently (e.g. add `lucide-react`, or hand-written SVGs) — never emojis in the shipped UI.

@@ -1,79 +1,55 @@
 import type { Request, Response } from 'express';
 import {
+  createTicketRequestSchema,
+  idParamSchema,
+  listTicketsQuerySchema,
   ticketListItemDtoSchema,
   ticketResponseDataSchema,
   ticketStatsResponseDataSchema,
-  type CreateTicketRequest,
-  type ListTicketsQuery,
 } from '@support-system/contracts';
-import { AppErrors } from '@support-system/result';
-import { aiService } from '@/ai/ai.service.js';
+import { aiJobRunner } from '@/ai/jobs.js';
 import { Constants } from '@/config/constants.js';
-import {
-  getValidatedBody,
-  getValidatedParams,
-  getValidatedQuery,
-} from '@/middlewares/validate.js';
+import { validated } from '@/middlewares/validate.js';
 import { ticketService } from '@/services/ticket.service.js';
-import { runInBackground } from '@/utils/background.js';
 import appLogger from '@/utils/logger.js';
-import { sendValidated, sendValidatedPaginated } from '@/utils/response.js';
+import {
+  sendCreated,
+  sendValidated,
+  sendValidatedPaginated,
+} from '@/utils/response.js';
+import { currentUser } from '@/utils/current-user.js';
 import { unwrapOrThrow } from '@/utils/result.js';
 
 export const ticketController = {
   async create(req: Request, res: Response): Promise<void> {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
+    const user = currentUser(req);
+    const input = validated(req, createTicketRequestSchema);
+    const uploadedFile = req.uploadedAttachment;
 
-    const input = getValidatedBody<CreateTicketRequest>(req);
-    const file = req.file
-      ? {
-          originalname: req.file.originalname,
-          filename: req.file.filename,
-          mimetype: req.file.mimetype,
-          size: req.file.size,
-          path: req.file.path,
-        }
-      : undefined;
-
-    const data = unwrapOrThrow(
-      await ticketService.create(req.user, input, file),
+    const result = unwrapOrThrow(
+      await ticketService.create(user, input, uploadedFile, req.idempotency),
     );
+    const { ticket } = result.data;
 
     appLogger.current().business('ticket', {
       action: 'create',
-      ticket_id: data.ticket.id,
-      category: data.ticket.category,
-      priority: data.ticket.priority,
-      has_attachment: Boolean(file),
+      ticket_id: ticket.id,
+      category: ticket.category,
+      priority: ticket.priority,
+      has_attachment: Boolean(uploadedFile || input.attachment),
     });
 
-    sendValidated(
-      res,
-      Constants.HTTP_STATUS.CREATED,
-      ticketResponseDataSchema,
-      data,
-    );
+    sendCreated(res, ticketResponseDataSchema, result);
 
-    // Fire-and-forget background AI triage (wrapped so failures can never crash the API).
-    runInBackground('ai.classify_ticket', () =>
-      aiService.classifyTicketInBackground(
-        data.ticket.id,
-        data.ticket.subject,
-        data.ticket.description,
-      ),
-    );
+    // The job is already saved; this only starts it now instead of next sweep.
+    aiJobRunner.wake();
   },
 
   async list(req: Request, res: Response): Promise<void> {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
-
-    const query = getValidatedQuery<ListTicketsQuery>(req);
+    const user = currentUser(req);
+    const query = validated(req, listTicketsQuerySchema);
     const { items, meta } = unwrapOrThrow(
-      await ticketService.list(req.user, query),
+      await ticketService.list(user, query),
     );
 
     appLogger.current().business('ticket', {
@@ -109,12 +85,9 @@ export const ticketController = {
   },
 
   async get(req: Request, res: Response): Promise<void> {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
-
-    const { id: ticketId } = getValidatedParams<{ id: string }>(req);
-    const data = unwrapOrThrow(await ticketService.getById(req.user, ticketId));
+    const user = currentUser(req);
+    const { id: ticketId } = validated(req, idParamSchema);
+    const data = unwrapOrThrow(await ticketService.getById(user, ticketId));
 
     appLogger.current().business('ticket', {
       action: 'get',
@@ -130,13 +103,10 @@ export const ticketController = {
   },
 
   async update(req: Request, res: Response): Promise<void> {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
-
-    const { id: ticketId } = getValidatedParams<{ id: string }>(req);
+    const user = currentUser(req);
+    const { id: ticketId } = validated(req, idParamSchema);
     const data = unwrapOrThrow(
-      await ticketService.update(req.user, ticketId, req.body),
+      await ticketService.update(user, ticketId, req.body),
     );
 
     appLogger.current().business('ticket', {
@@ -154,12 +124,9 @@ export const ticketController = {
   },
 
   async remove(req: Request, res: Response): Promise<void> {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
-
-    const { id: ticketId } = getValidatedParams<{ id: string }>(req);
-    unwrapOrThrow(await ticketService.remove(req.user, ticketId));
+    const user = currentUser(req);
+    const { id: ticketId } = validated(req, idParamSchema);
+    unwrapOrThrow(await ticketService.remove(user, ticketId));
 
     appLogger.current().business('ticket', {
       action: 'delete',

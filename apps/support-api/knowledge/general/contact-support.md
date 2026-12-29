@@ -4,17 +4,26 @@ title: How to contact customer support
 description: How to reach the support team and what to expect after you do.
 tags: [contact, support, help, ticket, response-time]
 status: stable
-generated: { by: claude-code/sonnet-5.5, at: 2026-12-28T00:00:00Z }
+generated: { by: claude-code/sonnet-5.6, at: 2026-12-30T00:00:00Z }
 ---
 
-# Create a support ticket
+# What to raise a ticket about
 
-1. Sign in to the portal.
+- **Billing:** charges, invoices, refunds, plan changes.
+- **Account:** password, name, email, deleting your account.
+- **Technical:** failed or delayed webhooks, errors, export problems.
+- **General:** questions and feature requests.
+
+# How to create a ticket
+
+1. Sign in to this help desk.
 2. Choose **New ticket**.
 3. Enter a subject and a description, pick a category and a priority, and attach a file if it helps.
 4. Submit the ticket.
 
-You can follow the status of your ticket and reply to our team in the ticket conversation. Support is handled through tickets only; there is no phone support.
+# Phone support
+
+There is no phone number to call. There is no phone support: PulseHook support is handled through tickets. The one exception is a customer who cannot sign in, who can email support@pulsehook.test.
 
 # What to expect
 
@@ -23,7 +32,3 @@ You can follow the status of your ticket and reply to our team in the ticket con
 - Urgent tickets (service unusable, security issue, wrong charge) are looked at first.
 - Your ticket moves from **New** to **Open** when an agent picks it up, then to **In Progress** and **Resolved**.
 - If you reply to a resolved ticket, it is reopened automatically.
-
-# Tips for a faster answer
-
-Describe what happened, what you expected, and any error message. Answer from the help articles first: this chat assistant can find them for you.

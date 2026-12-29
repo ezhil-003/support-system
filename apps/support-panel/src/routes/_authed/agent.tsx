@@ -26,6 +26,7 @@ const NAV: NavItem[] = [
       activeOptions: { exact: true, includeSearch: true },
     },
   },
+  { label: 'Insights', link: { to: '/agent/insights' } },
 ];
 
 export const Route = createFileRoute('/_authed/agent')({

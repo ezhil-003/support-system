@@ -1,4 +1,5 @@
 import { Outlet, createFileRoute, redirect } from '@tanstack/react-router';
+import { ShellSkeleton } from '@/components/layout/ShellSkeleton';
 import { getCurrentUser } from '@/features/auth/queries';
 import { safeRedirect } from '@/lib/redirect';
 
@@ -14,5 +15,6 @@ export const Route = createFileRoute('/_authed')({
     }
     return { user };
   },
+  pendingComponent: ShellSkeleton,
   component: Outlet,
 });

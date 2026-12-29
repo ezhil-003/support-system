@@ -1,18 +1,22 @@
 import type {
   ChatRequest,
   ChatResponseData,
-  ChatSourceDto,
   ClassifyTicketRequest,
   ClassifyTicketResponseData,
   GenerateResponseData,
   GenerateResponseRequest,
+  SummarizeTicketRequest,
+  SummarizeTicketResponseData,
 } from '@support-system/contracts';
 import {
   and,
-  desc,
+  asc,
   eq,
+  lte,
   messages,
+  sql,
   ticketAiAnalyses,
+  ticketSummaries,
   tickets,
   users,
 } from '@support-system/db';
@@ -24,9 +28,9 @@ import {
   type Result,
 } from '@support-system/result';
 import type { KnowledgeService } from '@/knowledge/knowledge.service.js';
+import type { KnowledgeConcept } from '@/knowledge/types.js';
 import knowledgeServiceSingleton from '@/knowledge/knowledge.service.js';
-import { quoteAppearsInBody } from '@/knowledge/context.js';
-import type { KnowledgeConcept, KnowledgeStrategy } from '@/knowledge/types.js';
+import type { z } from 'zod';
 import type { AuthenticatedUser } from '@/types/express.d.ts';
 import config from '@/config/environment.js';
 import database from '@/utils/db.js';
@@ -34,14 +38,36 @@ import appLogger from '@/utils/logger.js';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider.js';
 import { buildChatPrompt } from './prompts/chat.js';
 import { buildClassifyPrompt } from './prompts/classify.js';
-import { buildReplyPrompt, type ReplyPromptMessage } from './prompts/reply.js';
+import { buildReplyPrompt } from './prompts/reply.js';
+import { createCustomerTools } from './customer-tools.js';
+import {
+  inventedNumbers,
+  unbackedClaims,
+  verifiedSources,
+} from './grounding.js';
+import { createAnswerCache, type AnswerCache } from './answer-cache.js';
+import { recordKnowledgeGap } from './gaps.js';
+import { prepareText } from './hygiene.js';
+import { buildSummaryPrompt } from './prompts/summarize.js';
+import { routeQuestion } from './router.js';
+import { createDraftTools, pickSkills } from './tools/agent.js';
+import { withBudget } from './tools/budget.js';
+import { createArticleTools } from './tools/knowledge.js';
+import { checkDailyBudget, recordUsage } from './usage.js';
+import { hashText } from '@/retrieval/chunker.js';
+import { loadReplyContext } from './reply-context.js';
 import type { AiProvider, AiUsage } from './provider.js';
 import {
   CHAT_JSON_SCHEMA,
   CLASSIFICATION_JSON_SCHEMA,
+  DRAFT_JSON_SCHEMA,
+  SUMMARY_JSON_SCHEMA,
+  summaryOutputSchema,
   chatOutputSchema,
   classificationOutputSchema,
+  draftOutputSchema,
   stripHtmlTags,
+  toPlainText,
   validateAndSanitizeDraft,
   type ClassificationOutput,
 } from './schemas.js';
@@ -49,9 +75,64 @@ import {
 export const CHAT_FALLBACK_ANSWER =
   "I couldn't find an answer to that in our help articles. You can create a support ticket and our team will help you.";
 
+export const CHAT_NO_TICKETS =
+  "You don't have any support tickets yet. You can create one and our team will help you.";
+
+export const CHAT_TICKETS_FOUND =
+  "I couldn't work out a full answer, but these are the tickets I found. Open one to see its latest messages.";
+
+export const CHAT_SMALL_TALK =
+  'Hello! Ask me how something works, or about the status of one of your tickets.';
+
+/** Lookups one answer may make, and the rounds they may take. */
+const MAX_TOOL_CALLS = 4;
+const MAX_TOOL_STEPS = 2;
+/** New messages a summary update reads at most. */
+const SUMMARY_MESSAGES = 20;
+
+/** Where an answer is, for a caller that shows progress. */
+export type AiStage = 'searching' | 'writing' | 'looking_up' | 'checking';
+
+/** All attempts together: longer than this and people have stopped waiting. */
+const TOTAL_BUDGET_MS = 45_000;
+
+/** Time for the next call: its own limit, or what is left of the budget. */
+function timeLeft(startMs: number): number {
+  const left = startMs + TOTAL_BUDGET_MS - Date.now();
+  return Math.max(1, Math.min(config.ai.timeoutMs, left));
+}
+
+function describeIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
+    .join('; ');
+}
+
+export interface AiCallOptions {
+  /** Aborted when nobody is waiting for the answer any more. */
+  signal?: AbortSignal;
+  actor?: AuthenticatedUser;
+  onStage?: (stage: AiStage) => void;
+}
+
 export interface AiServiceOptions {
   provider?: AiProvider;
   knowledge?: KnowledgeService;
+  /** Null turns answer caching off. */
+  cache?: AnswerCache | null;
+  /** False keeps evaluation runs out of the usage and knowledge-gap tables. */
+  telemetry?: boolean;
+}
+
+const UUID = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}';
+const PRINTED_ID = new RegExp(
+  `\\s*\\((?:[^()]*?\\b)?${UUID}\\)|(?:\\s*\\bid:)?\\s*\\b${UUID}\\b`,
+  'gi',
+);
+
+/** Models print the lookup id beside the subject, despite being told not to. */
+function withoutIds(text: string): string {
+  return text.replace(PRINTED_ID, '');
 }
 
 function addUsage(a: AiUsage, b: AiUsage): AiUsage {
@@ -70,10 +151,22 @@ export class AiService {
   private readonly injectedProvider?: AiProvider;
   private cachedProvider?: OpenAiCompatibleProvider;
   private readonly knowledge: KnowledgeService;
+  private readonly cache: AnswerCache | null;
+  private readonly record: typeof recordUsage;
+  private readonly noteGap: typeof recordKnowledgeGap;
 
   constructor(options?: AiServiceOptions) {
     this.injectedProvider = options?.provider;
     this.knowledge = options?.knowledge ?? knowledgeServiceSingleton;
+    this.cache =
+      options?.cache !== undefined
+        ? options.cache
+        : config.ai.cacheEnabled
+          ? createAnswerCache()
+          : null;
+    const silent = async () => {};
+    this.record = options?.telemetry === false ? silent : recordUsage;
+    this.noteGap = options?.telemetry === false ? silent : recordKnowledgeGap;
   }
 
   private resolveProvider(): Result<AiProvider, AppError> {
@@ -114,15 +207,21 @@ export class AiService {
       AppError
     >
   > {
+    const start = Date.now();
     let totalUsage: AiUsage = { inputTokens: 0, outputTokens: 0 };
     let correctionHint: string | undefined;
 
+    const input = {
+      subject,
+      description,
+      concepts: this.knowledge.getActiveConcepts(),
+    };
+    // What numbers are checked against: never the retry hint, which repeats
+    // the invented one.
+    const given = buildClassifyPrompt(input).user;
+
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const prompt = buildClassifyPrompt({
-        subject,
-        description,
-        correctionHint,
-      });
+      const prompt = buildClassifyPrompt({ ...input, correctionHint });
 
       const call = await provider.completeJson({
         system: prompt.system,
@@ -131,7 +230,7 @@ export class AiService {
         jsonSchema: CLASSIFICATION_JSON_SCHEMA,
         maxTokens: 500,
         temperature: 0.2,
-        timeoutMs: config.ai.timeoutMs,
+        timeoutMs: timeLeft(start),
       });
 
       if (call.isErr()) {
@@ -148,7 +247,13 @@ export class AiService {
           suggestedResolution: stripHtmlTags(
             parsed.data.suggestedResolution,
           ).slice(0, 1200),
+          sentiment: parsed.data.sentiment,
         };
+        const invented = inventedNumbers(sanitized.summary, [given]);
+        if (invented.length > 0) {
+          correctionHint = `the summary has numbers that are not in the ticket: ${invented.join(', ')}`;
+          continue;
+        }
         if (
           sanitized.summary.length > 0 &&
           sanitized.suggestedResolution.length > 0
@@ -162,9 +267,7 @@ export class AiService {
         correctionHint =
           'summary and suggestedResolution must be non-empty plain text';
       } else {
-        correctionHint = parsed.error.issues
-          .map((i) => `${i.path.join('.') || 'root'}: ${i.message}`)
-          .join('; ');
+        correctionHint = describeIssues(parsed.error);
       }
     }
 
@@ -188,9 +291,15 @@ export class AiService {
     }
     const provider = providerResult.value;
 
+    const budget = await checkDailyBudget(actor.id);
+    if (budget.isErr()) {
+      return budget;
+    }
+
     let subject: string;
     let description: string;
     let ticketId: string | undefined;
+    const requestedAt = new Date();
 
     if ('ticketId' in input) {
       ticketId = input.ticketId;
@@ -244,37 +353,28 @@ export class AiService {
     }
 
     const { output, usage, attempts } = classified.value;
+    await this.record({
+      feature: 'classify',
+      model: provider.model,
+      userId: actor.id,
+      usage,
+      latencyMs: Date.now() - start,
+      outcome: 'ok',
+    });
     let persisted = false;
 
     if (ticketId) {
-      const saved = await database.tx(async (tx) => {
-        await tx
-          .insert(ticketAiAnalyses)
-          .values({
-            ticketId,
-            category: output.category,
-            priority: output.priority,
-            summary: output.summary,
-            suggestedResolution: output.suggestedResolution,
-            model: provider.model,
-          })
-          .onConflictDoUpdate({
-            target: ticketAiAnalyses.ticketId,
-            set: {
-              category: output.category,
-              priority: output.priority,
-              summary: output.summary,
-              suggestedResolution: output.suggestedResolution,
-              model: provider.model,
-              createdAt: new Date(),
-            },
-          });
-      }, 'ai.classify.upsert_analysis');
+      const saved = await this.saveAnalysis(
+        ticketId,
+        output,
+        provider.model,
+        requestedAt,
+      );
 
       if (saved.isErr()) {
         return saved;
       }
-      persisted = true;
+      persisted = saved.value;
     }
 
     appLogger.current().business('ai', {
@@ -301,110 +401,113 @@ export class AiService {
       priority: output.priority,
       summary: output.summary,
       suggestedResolution: output.suggestedResolution,
+      ...(output.sentiment ? { sentiment: output.sentiment } : {}),
       persisted,
     });
   }
 
-  async classifyTicketInBackground(
+  /**
+   * Classifies a stored ticket and saves the analysis. Resolves to false when
+   * the ticket no longer exists.
+   */
+  async analyseStoredTicket(
     ticketId: string,
-    subject: string,
-    description: string,
-  ): Promise<void> {
-    const start = Date.now();
+  ): Promise<Result<boolean, AppError>> {
     const providerResult = this.resolveProvider();
     if (providerResult.isErr()) {
-      appLogger
-        .wide('ai.classify.background')
-        .business('ai', {
-          feature: 'classify',
-          ticket_id: ticketId,
-          outcome: 'skipped',
-          reason: providerResult.error.message,
-        })
-        .emit('info');
-      return;
+      return providerResult;
     }
 
-    const provider = providerResult.value;
-    const classified = await this.runClassificationModel(
-      provider,
-      subject,
-      description,
+    const start = Date.now();
+    const requestedAt = new Date();
+    const lookup = await database.query(
+      async (client) =>
+        client
+          .select({
+            subject: tickets.subject,
+            description: tickets.description,
+          })
+          .from(tickets)
+          .where(eq(tickets.id, ticketId))
+          .limit(1),
+      'ai.classify.find_ticket',
     );
-
-    if (classified.isErr()) {
-      appLogger
-        .wide('ai.classify.background')
-        .business('ai', {
-          feature: 'classify',
-          ticket_id: ticketId,
-          model: provider.model,
-          latency_ms: Date.now() - start,
-          outcome: 'error',
-        })
-        .error(classified.error)
-        .emit('error');
-      return;
+    if (lookup.isErr()) {
+      return lookup;
+    }
+    const ticket = lookup.value[0];
+    if (!ticket) {
+      return ok(false);
     }
 
+    const classified = await this.runClassificationModel(
+      providerResult.value,
+      ticket.subject,
+      ticket.description,
+    );
+    if (classified.isErr()) {
+      return classified;
+    }
     const { output, usage, attempts } = classified.value;
-    const saved = await database.tx(async (tx) => {
+    appLogger.current().business('ai', {
+      model: providerResult.value.model,
+      attempts,
+      input_tokens: usage.inputTokens,
+      output_tokens: usage.outputTokens,
+    });
+    await this.record({
+      feature: 'classify',
+      model: providerResult.value.model,
+      usage,
+      latencyMs: Date.now() - start,
+      outcome: 'ok',
+    });
+    return this.saveAnalysis(
+      ticketId,
+      output,
+      providerResult.value.model,
+      requestedAt,
+    );
+  }
+
+  /** Two runs can overlap; the one that read the ticket last wins. */
+  private saveAnalysis(
+    ticketId: string,
+    output: ClassificationOutput,
+    model: string,
+    requestedAt: Date,
+  ): Promise<Result<boolean, AppError>> {
+    const analysis = {
+      ...output,
+      sentiment: output.sentiment ?? null,
+      model,
+      requestedAt,
+      createdAt: new Date(),
+    };
+    return database.tx(async (tx) => {
+      const [ticket] = await tx
+        .select({ id: tickets.id })
+        .from(tickets)
+        .where(eq(tickets.id, ticketId))
+        .for('key share')
+        .limit(1);
+      if (!ticket) return false;
+
       await tx
         .insert(ticketAiAnalyses)
-        .values({
-          ticketId,
-          category: output.category,
-          priority: output.priority,
-          summary: output.summary,
-          suggestedResolution: output.suggestedResolution,
-          model: provider.model,
-        })
+        .values({ ticketId, ...analysis })
         .onConflictDoUpdate({
           target: ticketAiAnalyses.ticketId,
-          set: {
-            category: output.category,
-            priority: output.priority,
-            summary: output.summary,
-            suggestedResolution: output.suggestedResolution,
-            model: provider.model,
-            createdAt: new Date(),
-          },
+          set: analysis,
+          setWhere: lte(ticketAiAnalyses.requestedAt, requestedAt),
         });
-    }, 'ai.classify.background.upsert');
-
-    if (saved.isErr()) {
-      appLogger
-        .wide('ai.classify.background')
-        .business('ai', {
-          feature: 'classify',
-          ticket_id: ticketId,
-          model: provider.model,
-          latency_ms: Date.now() - start,
-          outcome: 'db_error',
-        })
-        .error(saved.error)
-        .emit('error');
-      return;
-    }
-
-    appLogger
-      .wide('ai.classify.background')
-      .business('ai', {
-        feature: 'classify',
-        ticket_id: ticketId,
-        model: provider.model,
-        latency_ms: Date.now() - start,
-        attempts,
-        input_tokens: usage.inputTokens,
-        output_tokens: usage.outputTokens,
-        outcome: 'ok',
-      })
-      .outcome('success')
-      .emit('info');
+      return true;
+    }, 'ai.classify.save_analysis');
   }
 
   async generateResponse(
     input: GenerateResponseRequest,
+    options: AiCallOptions = {},
   ): Promise<Result<GenerateResponseData, AppError>> {
     const start = Date.now();
     const providerResult = this.resolveProvider();
@@ -413,61 +516,26 @@ export class AiService {
     }
     const provider = providerResult.value;
 
-    const lookup = await database.query(async (client) => {
-      const [ticketRow] = await client
-        .select({
-          id: tickets.id,
-          subject: tickets.subject,
-          description: tickets.description,
-          category: tickets.category,
-          priority: tickets.priority,
-          status: tickets.status,
-          customerName: users.name,
-        })
-        .from(tickets)
-        .innerJoin(users, eq(tickets.customerId, users.id))
-        .where(eq(tickets.id, input.ticketId))
-        .limit(1);
-
-      if (!ticketRow) {
-        return null;
+    if (options.actor) {
+      const budget = await checkDailyBudget(options.actor.id);
+      if (budget.isErr()) {
+        return budget;
       }
+    }
 
-      // Strictly exclude internal notes in SQL so they can NEVER enter the draft prompt.
-      const recentPublic = await client
-        .select({
-          message: messages.message,
-          senderRole: users.role,
-        })
-        .from(messages)
-        .innerJoin(users, eq(messages.senderId, users.id))
-        .where(
-          and(
-            eq(messages.ticketId, input.ticketId),
-            eq(messages.isInternal, false),
-          ),
-        )
-        .orderBy(desc(messages.createdAt))
-        .limit(10);
-
-      const orderedPublic: ReplyPromptMessage[] = recentPublic
-        .reverse()
-        .map((m) => ({
-          role: m.senderRole,
-          message: m.message,
-        }));
-
-      return { ticket: ticketRow, publicMessages: orderedPublic };
-    }, 'ai.generate_response.load_ticket');
-
+    const lookup = await database.query(
+      async (client) => loadReplyContext(client, input.ticketId),
+      'ai.generate_response.load_ticket',
+    );
     if (lookup.isErr()) {
       return lookup;
     }
     if (!lookup.value) {
       return err(AppErrors.notFound('Ticket', input.ticketId));
     }
+    const { ticket, ...context } = lookup.value;
 
-    const { ticket, publicMessages } = lookup.value;
+    options.onStage?.('searching');
     const kbContext = await this.knowledge.contextFor(
       `${ticket.subject}\n${ticket.description}`,
       provider,
@@ -475,80 +543,158 @@ export class AiService {
     if (kbContext.isErr()) {
       return kbContext;
     }
-
     const { concepts, strategy } = kbContext.value;
-    let totalUsage: AiUsage = { inputTokens: 0, outputTokens: 0 };
+
+    const agentConcepts = this.knowledge.getAgentConcepts();
+    const styleGuide = agentConcepts.filter((c) => c.type === 'Style Guide');
+    const guidance = agentConcepts.filter((c) => c.type !== 'Style Guide');
+
+    let usage: AiUsage = kbContext.value.usage ?? {
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+    const latestFromCustomer = context.publicMessages.findLast(
+      (m) => m.role === 'customer',
+    );
+    const skills = pickSkills(
+      `${ticket.subject}\n${ticket.description}\n${latestFromCustomer?.message ?? ''}`,
+      guidance,
+    );
+    const agentWords = [
+      ...context.publicMessages
+        .filter((m) => m.role === 'agent')
+        .map((m) => m.message),
+      input.instructions ?? '',
+    ];
+    /** A usable draft whose claims the agent has to check. */
+    let flagged: GenerateResponseData | undefined;
+
     let correctionHint: string | undefined;
+    let toolsUsed: string[] = [];
+    const finish = async (attempts: number, outcome: string) => {
+      appLogger.current().business('ai', {
+        feature: 'generate_response',
+        ticket_id: input.ticketId,
+        model: provider.model,
+        strategy,
+        latency_ms: Date.now() - start,
+        attempts,
+        tools: toolsUsed,
+        input_tokens: usage.inputTokens,
+        output_tokens: usage.outputTokens,
+        outcome,
+      });
+      await this.record({
+        feature: 'draft',
+        model: provider.model,
+        userId: options.actor?.id,
+        usage,
+        latencyMs: Date.now() - start,
+        outcome,
+      });
+    };
+
+    const promptInput = {
+      tone: input.tone,
+      concepts,
+      styleGuide,
+      guidance,
+      skills,
+      customerFirstName: extractFirstName(ticket.customerName),
+      ticket,
+      ...context,
+      instructions: input.instructions,
+    };
+    // Numbers are checked against this, not against a prompt with a retry hint.
+    const given = buildReplyPrompt(promptInput).user;
 
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const prompt = buildReplyPrompt({
-        tone: input.tone,
-        concepts,
-        customerFirstName: extractFirstName(ticket.customerName),
-        ticket: {
-          subject: ticket.subject,
-          description: ticket.description,
-          category: ticket.category,
-          priority: ticket.priority,
-          status: ticket.status,
-        },
-        publicMessages,
-        instructions: input.instructions,
-        correctionHint,
+      const prompt = buildReplyPrompt({ ...promptInput, correctionHint });
+      const access = createDraftTools({
+        ticket: { id: input.ticketId, ...ticket },
+        guides: guidance,
       });
+      const budgeted = withBudget(access.tools, MAX_TOOL_CALLS, () =>
+        options.onStage?.('looking_up'),
+      );
 
-      const call = await provider.completeText({
-        system: prompt.system,
-        user: prompt.user,
-        maxTokens: 450,
+      options.onStage?.('writing');
+      const call = await provider.completeJson({
+        ...prompt,
+        schemaName: 'submit_draft',
+        jsonSchema: DRAFT_JSON_SCHEMA,
+        tools: budgeted.tools,
+        maxToolSteps: MAX_TOOL_STEPS,
+        maxTokens: 600,
         temperature: 0.5,
-        timeoutMs: Math.max(config.ai.timeoutMs, 25_000),
+        timeoutMs: timeLeft(start),
+        signal: options.signal,
       });
-
+      toolsUsed = budgeted.calls;
       if (call.isErr()) {
-        appLogger.current().business('ai', {
-          feature: 'generate_response',
-          model: provider.model,
-          strategy,
-          latency_ms: Date.now() - start,
-          outcome: 'error',
-        });
-        return call;
+        await finish(attempt, 'error');
+        return flagged ? ok(flagged) : call;
       }
 
-      totalUsage = addUsage(totalUsage, call.value.usage);
-      const checked = validateAndSanitizeDraft(call.value.text);
-      if (checked.ok) {
-        appLogger.current().business('ai', {
-          feature: 'generate_response',
-          model: provider.model,
-          strategy,
-          latency_ms: Date.now() - start,
-          attempts: attempt,
-          input_tokens: totalUsage.inputTokens,
-          output_tokens: totalUsage.outputTokens,
-          outcome: 'ok',
-        });
+      options.onStage?.('checking');
+      usage = addUsage(usage, call.value.usage);
+      const parsed = draftOutputSchema.safeParse(call.value.value);
+      if (!parsed.success) {
+        correctionHint = describeIssues(parsed.error);
+        continue;
+      }
 
-        return ok({
+      const checked = validateAndSanitizeDraft(parsed.data.reply);
+      const loaded = [...access.loaded.values()];
+      // Past tickets are deliberately not a source: their numbers are other
+      // customers' numbers.
+      const invented = checked.ok
+        ? inventedNumbers(checked.draft, [
+            given,
+            ...loaded.map((guide) => guide.body),
+          ])
+        : [];
+      if (invented.length > 0) {
+        correctionHint = `these numbers are not in the ticket or the articles: ${invented.join(', ')}`;
+        continue;
+      }
+      if (checked.ok) {
+        const used = new Set(parsed.data.articleIds);
+        const followed = new Map(
+          [...skills, ...loaded].map((guide) => [guide.id, guide.title]),
+        );
+        const result: GenerateResponseData = {
           draft: checked.draft,
           model: provider.model,
-          usedArticleIds: concepts.map((c) => c.id),
-        });
+          usedArticleIds: concepts
+            .map((concept) => concept.id)
+            .filter((id) => used.has(id)),
+          guidance: [...followed].map(([id, title]) => ({ id, title })),
+          similarTickets: access.similar,
+        };
+        const claims = unbackedClaims(checked.draft, agentWords);
+        if (claims.length === 0) {
+          await finish(attempt, 'ok');
+          return ok(result);
+        }
+        flagged = {
+          ...result,
+          reviewNotes: claims.map(
+            (claim) =>
+              `"${claim}" is not backed by any agent message. Check it before sending.`,
+          ),
+        };
+        correctionHint = `it says "${claims.join('", "')}", which no agent has said. Say the team will check instead`;
+        continue;
       }
-
       correctionHint = checked.reason;
     }
 
-    appLogger.current().business('ai', {
-      feature: 'generate_response',
-      model: provider.model,
-      strategy,
-      latency_ms: Date.now() - start,
-      attempts: 2,
-      outcome: 'invalid_output',
-    });
-
+    if (flagged) {
+      await finish(2, 'needs_review');
+      return ok(flagged);
+    }
+    await finish(2, 'invalid_output');
     return err(
       AppErrors.externalService(
         provider.name,
@@ -558,25 +704,70 @@ export class AiService {
     );
   }
 
-  async answerQuestion(
-    input: ChatRequest,
-  ): Promise<Result<ChatResponseData, AppError>> {
+  /**
+   * Keeps a short summary of a ticket. Nothing new since the last one means no
+   * model call; otherwise only the new messages are sent. Internal notes are
+   * never included.
+   */
+  async summarizeTicket(
+    actor: AuthenticatedUser,
+    input: SummarizeTicketRequest,
+  ): Promise<Result<SummarizeTicketResponseData, AppError>> {
     const start = Date.now();
-    const fallbackResponse: ChatResponseData = {
-      answered: false,
-      answer: CHAT_FALLBACK_ANSWER,
-      sources: [],
-    };
+    const lookup = await database.query(async (client) => {
+      const [ticket] = await client
+        .select({
+          subject: tickets.subject,
+          description: tickets.description,
+        })
+        .from(tickets)
+        .where(eq(tickets.id, input.ticketId))
+        .limit(1);
+      if (!ticket) return null;
+      const [previous] = await client
+        .select()
+        .from(ticketSummaries)
+        .where(eq(ticketSummaries.ticketId, input.ticketId))
+        .limit(1);
+      const through = previous?.summarizedThrough;
+      const fresh = await client
+        .select({
+          message: messages.message,
+          role: users.role,
+          createdAt: messages.createdAt,
+          // Full precision: a Date would drop the microseconds and re-read it.
+          at: sql<string>`${messages.createdAt}::text`,
+        })
+        .from(messages)
+        .innerJoin(users, eq(messages.senderId, users.id))
+        .where(
+          and(
+            eq(messages.ticketId, input.ticketId),
+            eq(messages.isInternal, false),
+            through
+              ? sql`${messages.createdAt} > ${through}::timestamptz`
+              : undefined,
+          ),
+        )
+        .orderBy(asc(messages.createdAt), asc(messages.id))
+        .limit(SUMMARY_MESSAGES);
+      return { ticket, previous, fresh };
+    }, 'ai.summarize.load');
+    if (lookup.isErr()) {
+      return lookup;
+    }
+    if (!lookup.value) {
+      return err(AppErrors.notFound('Ticket', input.ticketId));
+    }
+    const { ticket, previous, fresh } = lookup.value;
 
-    // No active articles in bundle -> immediate fallback without touching the AI provider.
-    if (this.knowledge.getActiveConcepts().length === 0) {
-      appLogger.current().business('ai', {
-        feature: 'chat',
-        strategy: this.knowledge.getStrategy(),
-        latency_ms: Date.now() - start,
-        outcome: 'empty_bundle_fallback',
+    if (previous && fresh.length === 0) {
+      return ok({
+        summary: previous.summary,
+        messageCount: previous.messageCount,
+        newMessages: 0,
+        updatedAt: previous.updatedAt.toISOString(),
       });
-      return ok(fallbackResponse);
     }
 
     const providerResult = this.resolveProvider();
@@ -584,174 +775,374 @@ export class AiService {
       return providerResult;
     }
     const provider = providerResult.value;
+    const budget = await checkDailyBudget(actor.id);
+    if (budget.isErr()) {
+      return budget;
+    }
 
-    let selectionQuery = input.message;
-    if (selectionQuery.length < 25) {
-      const previousUser = [...input.history]
-        .reverse()
-        .find((entry) => entry.role === 'user');
-      if (previousUser) {
-        selectionQuery = `${previousUser.content}\n${selectionQuery}`;
+    let usage: AiUsage = { inputTokens: 0, outputTokens: 0 };
+    let correctionHint: string | undefined;
+    const finish = async (outcome: string) => {
+      appLogger.current().business('ai', {
+        feature: 'summarize',
+        ticket_id: input.ticketId,
+        model: provider.model,
+        new_messages: fresh.length,
+        latency_ms: Date.now() - start,
+        input_tokens: usage.inputTokens,
+        output_tokens: usage.outputTokens,
+        outcome,
+      });
+      await this.record({
+        feature: 'summarize',
+        model: provider.model,
+        userId: actor.id,
+        usage,
+        latencyMs: Date.now() - start,
+        outcome,
+      });
+    };
+
+    const promptInput = {
+      ticket,
+      previousSummary: previous?.summary,
+      messages: fresh,
+    };
+    const given = buildSummaryPrompt(promptInput).user;
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const prompt = buildSummaryPrompt({ ...promptInput, correctionHint });
+      const call = await provider.completeJson({
+        ...prompt,
+        schemaName: 'submit_summary',
+        jsonSchema: SUMMARY_JSON_SCHEMA,
+        maxTokens: 300,
+        temperature: 0.2,
+        timeoutMs: timeLeft(start),
+      });
+      if (call.isErr()) {
+        await finish('error');
+        return call;
+      }
+      usage = addUsage(usage, call.value.usage);
+      const parsed = summaryOutputSchema.safeParse(call.value.value);
+      if (!parsed.success) {
+        correctionHint = describeIssues(parsed.error);
+        continue;
+      }
+      const summary = toPlainText(parsed.data.summary);
+      const invented = inventedNumbers(summary, [given]);
+      if (!summary || invented.length > 0) {
+        correctionHint = `use only facts from the input; not found there: ${invented.join(', ') || 'any text'}`;
+        continue;
+      }
+
+      const messageCount = (previous?.messageCount ?? 0) + fresh.length;
+      const row = {
+        summary,
+        summarizedThrough:
+          fresh.at(-1)?.at ?? previous?.summarizedThrough ?? null,
+        messageCount,
+        model: provider.model,
+        updatedAt: new Date(),
+      };
+      const saved = await database.query(
+        (client) =>
+          client
+            .insert(ticketSummaries)
+            .values({ ticketId: input.ticketId, ...row })
+            .onConflictDoUpdate({
+              target: ticketSummaries.ticketId,
+              set: row,
+            }),
+        'ai.summarize.save',
+      );
+      if (saved.isErr()) {
+        return saved;
+      }
+      await finish('ok');
+      return ok({
+        summary,
+        messageCount,
+        newMessages: fresh.length,
+        updatedAt: row.updatedAt.toISOString(),
+      });
+    }
+
+    await finish('invalid_output');
+    return err(
+      AppErrors.externalService(
+        provider.name,
+        'The AI returned an unusable response. Please try again.',
+        { statusCode: 502 },
+      ),
+    );
+  }
+
+  /** Changes when an article or the model does, so old answers are dropped. */
+  private bundleHash(model: string): string {
+    return hashText(
+      model,
+      ...this.knowledge
+        .getActiveConcepts()
+        .map((c) => `${c.id}:${c.isStale}:${c.body}`),
+    );
+  }
+
+  /**
+   * Answers from the knowledge base. When `options.actor` is a customer the
+   * model may also look up that customer's own tickets, read-only.
+   */
+  async answerQuestion(
+    input: ChatRequest,
+    options: AiCallOptions = {},
+  ): Promise<Result<ChatResponseData, AppError>> {
+    const start = Date.now();
+    const fallback: ChatResponseData = {
+      answered: false,
+      answer: CHAT_FALLBACK_ANSWER,
+      sources: [],
+    };
+    const userId = options.actor?.id;
+    let usage: AiUsage = { inputTokens: 0, outputTokens: 0 };
+    let strategy: string = this.knowledge.getStrategy();
+    let model: string | undefined;
+    const finish = async (
+      outcome: string,
+      extra: Record<string, unknown> = {},
+      cached = false,
+    ) => {
+      appLogger.current().business('ai', {
+        feature: 'chat',
+        ...(model ? { model } : {}),
+        strategy,
+        latency_ms: Date.now() - start,
+        input_tokens: usage.inputTokens,
+        output_tokens: usage.outputTokens,
+        outcome,
+        ...extra,
+      });
+      await this.record({
+        feature: 'chat',
+        model: model ?? 'none',
+        userId,
+        usage,
+        latencyMs: Date.now() - start,
+        outcome,
+        cached,
+      });
+    };
+
+    const route = routeQuestion(input.message);
+    // Saying hello costs nothing.
+    if (route === 'small_talk') {
+      await finish('small_talk');
+      return ok({ answered: true, answer: CHAT_SMALL_TALK, sources: [] });
+    }
+
+    // No active articles in bundle -> immediate fallback without touching the AI provider.
+    if (this.knowledge.getActiveConcepts().length === 0) {
+      await finish('empty_bundle_fallback');
+      return ok(fallback);
+    }
+
+    const providerResult = this.resolveProvider();
+    if (providerResult.isErr()) {
+      return providerResult;
+    }
+    const provider = providerResult.value;
+    model = provider.model;
+
+    const customer =
+      options.actor?.role === 'customer' ? options.actor : undefined;
+    const ownTickets = route === 'own_tickets' && customer !== undefined;
+
+    // Only a question that stands alone and carries no personal detail can
+    // share an answer with someone else.
+    const cacheKey =
+      this.cache &&
+      !ownTickets &&
+      input.history.length === 0 &&
+      !/\d/.test(input.message) &&
+      prepareText(input.message, 1000) === input.message.trim()
+        ? {
+            bundleHash: this.bundleHash(provider.model),
+            question: input.message,
+          }
+        : undefined;
+    if (cacheKey) {
+      const stored = await this.cache?.find(cacheKey);
+      if (stored) {
+        await finish('cache_hit', {}, true);
+        return ok(stored);
       }
     }
 
-    const kbContext = await this.knowledge.contextFor(selectionQuery, provider);
-    if (kbContext.isErr()) {
-      return kbContext;
+    if (userId) {
+      const budget = await checkDailyBudget(userId);
+      if (budget.isErr()) {
+        return budget;
+      }
     }
 
-    const { concepts, strategy } = kbContext.value;
-    if (concepts.length === 0) {
-      appLogger.current().business('ai', {
-        feature: 'chat',
-        model: provider.model,
-        strategy,
-        latency_ms: Date.now() - start,
-        outcome: 'no_selection_fallback',
-      });
-      return ok(fallbackResponse);
+    // A question about the customer's own tickets needs no articles up front.
+    let concepts: KnowledgeConcept[] = [];
+    if (!ownTickets) {
+      options.onStage?.('searching');
+      // A short follow-up ("and by email?") only makes sense with what came before.
+      const previous =
+        input.message.length < 25
+          ? input.history.findLast((entry) => entry.role === 'user')
+          : undefined;
+      const kbContext = await this.knowledge.contextFor(
+        previous ? `${previous.content}\n${input.message}` : input.message,
+        provider,
+      );
+      if (kbContext.isErr()) {
+        return kbContext;
+      }
+      concepts = kbContext.value.concepts;
+      strategy = kbContext.value.strategy;
+      usage = addUsage(usage, kbContext.value.usage ?? usage);
+      if (concepts.length === 0 && !customer) {
+        await finish('no_selection_fallback');
+        await this.noteGap(input.message);
+        return ok(fallback);
+      }
+    } else {
+      strategy = 'tickets_only';
     }
+    // With the whole bundle in the prompt there is nothing left to search.
+    const canSearch = strategy !== 'full';
 
-    const conceptMap = new Map<string, KnowledgeConcept>(
-      concepts.map((c) => [c.id, c]),
-    );
-    let totalUsage: AiUsage = { inputTokens: 0, outputTokens: 0 };
     let correctionHint: string | undefined;
-
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const prompt = buildChatPrompt({
-        concepts,
-        message: input.message,
-        history: input.history,
-        correctionHint,
-      });
+      const access = customer ? createCustomerTools(customer) : undefined;
+      const articles = canSearch
+        ? createArticleTools(this.knowledge)
+        : undefined;
+      const offered = { ...access?.tools, ...articles?.tools };
+      const budgeted =
+        Object.keys(offered).length > 0
+          ? withBudget(offered, MAX_TOOL_CALLS, () =>
+              options.onStage?.('looking_up'),
+            )
+          : undefined;
 
+      options.onStage?.('writing');
       const call = await provider.completeJson({
-        system: prompt.system,
-        user: prompt.user,
+        ...buildChatPrompt({
+          concepts,
+          message: input.message,
+          history: input.history,
+          canReadTickets: Boolean(access),
+          canSearch,
+          correctionHint,
+        }),
         schemaName: 'submit_answer',
         jsonSchema: CHAT_JSON_SCHEMA,
-        maxTokens: 400,
+        tools: budgeted?.tools,
+        maxToolSteps: MAX_TOOL_STEPS,
+        maxTokens: 500,
         temperature: 0.2,
-        timeoutMs: config.ai.timeoutMs,
+        timeoutMs: timeLeft(start),
+        signal: options.signal,
       });
-
       if (call.isErr()) {
-        appLogger.current().business('ai', {
-          feature: 'chat',
-          model: provider.model,
-          strategy,
-          latency_ms: Date.now() - start,
-          outcome: 'error',
-        });
+        await finish('error', { attempts: attempt });
         return call;
       }
 
-      totalUsage = addUsage(totalUsage, call.value.usage);
+      options.onStage?.('checking');
+      usage = addUsage(usage, call.value.usage);
+      const lookups = access?.lookups;
+      const details = {
+        attempts: attempt,
+        lookups: lookups?.shown.length ?? 0,
+        tools: budgeted?.calls ?? [],
+      };
       const parsed = chatOutputSchema.safeParse(call.value.value);
       if (!parsed.success) {
-        correctionHint = parsed.error.issues
-          .map((i) => `${i.path.join('.') || 'root'}: ${i.message}`)
-          .join('; ');
+        correctionHint = describeIssues(parsed.error);
         continue;
       }
 
       const data = parsed.data;
+      // What the model may quote: the prompt's articles and those it opened.
+      const available = [
+        ...new Map(
+          [...concepts, ...(articles?.read.values() ?? [])].map((c) => [
+            c.id,
+            c,
+          ]),
+        ).values(),
+      ];
+      const sources = verifiedSources(data.sourceIds, data.evidence, available);
+      // The model looked and there is nothing: a fact, so not left to its wording.
+      if (lookups?.noTickets && sources.length === 0) {
+        await finish('no_tickets', details);
+        return ok({ ...fallback, answered: true, answer: CHAT_NO_TICKETS });
+      }
+      // The model looks tickets up only when asked about them, so what it found
+      // is worth more to the customer than "I don't know".
+      const found = [...(lookups?.tickets.values() ?? [])].slice(0, 4);
+      if (!data.answered && found.length > 0) {
+        await finish('tickets_only', details);
+        return ok({
+          answered: true,
+          answer: CHAT_TICKETS_FOUND,
+          sources: [],
+          tickets: found,
+        });
+      }
       if (!data.answered) {
-        this.logChatSuccess(
-          provider.model,
-          strategy,
-          start,
-          attempt,
-          totalUsage,
-          'unanswerable',
-        );
-        return ok(fallbackResponse);
+        await finish('unanswerable', details);
+        if (!ownTickets) await this.noteGap(input.message);
+        return ok(fallback);
       }
 
-      const validConcepts: KnowledgeConcept[] = [];
-      const seenIds = new Set<string>();
-      for (const id of data.sourceIds) {
-        if (seenIds.has(id)) continue;
-        const concept = conceptMap.get(id);
-        if (concept) {
-          seenIds.add(id);
-          validConcepts.push(concept);
-        }
-      }
-
-      const cleanAnswer = stripHtmlTags(data.answer);
-      if (cleanAnswer.length === 0 || validConcepts.length === 0) {
+      const answer = withoutIds(toPlainText(data.answer)).trim();
+      // Status and subject come from the lookup, never from the model.
+      const mentioned = [...new Set(data.ticketIds ?? [])].flatMap(
+        (id) => lookups?.tickets.get(id) ?? [],
+      );
+      if (!answer || (sources.length === 0 && mentioned.length === 0)) {
         correctionHint =
-          'answered=true requires a non-empty answer and at least one valid sourceId from <knowledge>';
+          'answered=true needs a non-empty answer and either a cited article with words quoted exactly from it, or the id of a ticket you looked up; otherwise reply answered=false';
+        continue;
+      }
+      const invented = inventedNumbers(
+        answer,
+        [
+          input.message,
+          ...sources.map((concept) => concept.body),
+          ...(lookups?.shown ?? []),
+        ],
+        lookups?.tickets.size,
+      );
+      if (invented.length > 0) {
+        correctionHint = `these numbers are not in your sources: ${invented.join(', ')}`;
         continue;
       }
 
-      // Deterministic grounding check: at least one quoted evidence phrase
-      // must appear verbatim (after normalization) in a cited article body.
-      const grounded = data.evidence.some((phrase) =>
-        validConcepts.some((concept) =>
-          quoteAppearsInBody(phrase, concept.body),
-        ),
-      );
-
-      if (!grounded) {
-        correctionHint =
-          'your evidence was not found verbatim in the cited articles; quote exact words from the article or reply answered=false';
-        continue;
-      }
-
-      const sources: ChatSourceDto[] = validConcepts.map((c) => ({
-        id: c.id,
-        title: c.title,
-      }));
-
-      this.logChatSuccess(
-        provider.model,
-        strategy,
-        start,
-        attempt,
-        totalUsage,
-        'answered',
-      );
-
-      return ok({
+      await finish('answered', details);
+      const response: ChatResponseData = {
         answered: true,
-        answer: cleanAnswer,
-        sources,
-      });
+        answer,
+        sources: sources.map(({ id, title }) => ({ id, title })),
+        ...(mentioned.length > 0 ? { tickets: mentioned } : {}),
+      };
+      // Anything built on a ticket lookup belongs to one customer only.
+      if (cacheKey && sources.length > 0 && !lookups?.shown.length) {
+        await this.cache?.save(cacheKey, response);
+      }
+      return ok(response);
     }
 
-    // Still ungrounded/invalid after corrective retry -> safe fallback (never hallucinate).
-    this.logChatSuccess(
-      provider.model,
-      strategy,
-      start,
-      2,
-      totalUsage,
-      'grounding_fallback',
-    );
-    return ok(fallbackResponse);
-  }
-
-  private logChatSuccess(
-    model: string,
-    strategy: KnowledgeStrategy,
-    startMs: number,
-    attempts: number,
-    usage: AiUsage,
-    outcome: string,
-  ): void {
-    appLogger.current().business('ai', {
-      feature: 'chat',
-      model,
-      strategy,
-      latency_ms: Date.now() - startMs,
-      attempts,
-      input_tokens: usage.inputTokens,
-      output_tokens: usage.outputTokens,
-      outcome,
-    });
+    // Still ungrounded or invalid after the retry: never guess.
+    await finish('grounding_fallback', { attempts: 2 });
+    if (!ownTickets) await this.noteGap(input.message);
+    return ok(fallback);
   }
 }
 

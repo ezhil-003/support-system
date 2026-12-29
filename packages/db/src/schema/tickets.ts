@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   index,
+  integer,
   pgTable,
   text,
   timestamp,
@@ -28,6 +30,8 @@ export const tickets = pgTable(
     category: ticketCategoryEnum('category').default('general').notNull(),
     priority: ticketPriorityEnum('priority').default('medium').notNull(),
     status: ticketStatusEnum('status').default('new').notNull(),
+    /** Bumped when agent-editable fields change; guards against lost updates. */
+    version: integer('version').default(1).notNull(),
     firstResponseAt: timestamp('first_response_at', { withTimezone: true }),
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -39,10 +43,36 @@ export const tickets = pgTable(
       .notNull(),
   },
   (table) => [
-    index('tickets_customer_created_idx').on(table.customerId, table.createdAt),
-    index('tickets_assigned_agent_idx').on(table.assignedAgentId),
-    index('tickets_status_idx').on(table.status),
-    index('tickets_created_at_idx').on(table.createdAt),
+    // Each list index ends in the sort columns, so Postgres reads one page of
+    // rows in order instead of sorting the whole table.
+    index('tickets_customer_updated_idx').on(
+      table.customerId,
+      table.updatedAt,
+      table.id,
+    ),
+    index('tickets_assigned_updated_idx').on(
+      table.assignedAgentId,
+      table.updatedAt,
+      table.id,
+    ),
+    index('tickets_status_updated_idx').on(
+      table.status,
+      table.updatedAt,
+      table.id,
+    ),
+    index('tickets_priority_updated_idx').on(
+      table.priority,
+      table.updatedAt,
+      table.id,
+    ),
+    index('tickets_updated_idx').on(table.updatedAt, table.id),
+    index('tickets_created_idx').on(table.createdAt, table.id),
+    // Trigram index: the only kind that serves ILIKE '%text%'.
+    index('tickets_text_trgm_idx').using(
+      'gin',
+      sql`${table.subject} gin_trgm_ops`,
+      sql`${table.description} gin_trgm_ops`,
+    ),
   ],
 );
 

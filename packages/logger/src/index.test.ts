@@ -76,7 +76,7 @@ describe('@support-system/logger', () => {
     expect(typeof entries[0].duration_ms).toBe('number');
   });
 
-  it('serializes AppError instances at error level and attaches context', () => {
+  it('serializes AppError instances, logging a 4xx as a warning', () => {
     const capture = createMemoryStream();
     const log = logger().configure({
       serviceName: 'support-api-test',
@@ -91,7 +91,7 @@ describe('@support-system/logger', () => {
       .emit();
 
     const [entry] = capture.entries();
-    expect(entry.level).toBe('error');
+    expect(entry.level).toBe('warn');
     expect(entry.outcome).toBe('error');
     expect(entry.status_code).toBe(404);
     expect(entry.error).toMatchObject({
@@ -147,5 +147,57 @@ describe('@support-system/logger', () => {
       outcome: 'success',
       users: { count: 2 },
     });
+  });
+
+  function runMiddleware(
+    path: string,
+    requestId: string,
+    during: (log: ReturnType<typeof logger>) => void,
+    end: 'finish' | 'close',
+  ) {
+    const capture = createMemoryStream();
+    const log = logger().configure({
+      environment: 'test',
+      destination: capture.stream,
+    });
+    const listeners: Record<string, Array<() => void>> = {};
+    const res: MiddlewareResponse = {
+      statusCode: 200,
+      setHeader: () => undefined,
+      on: (event, listener) => (listeners[event] ??= []).push(listener),
+    };
+    log.middleware()(
+      { method: 'GET', path, headers: { 'x-request-id': requestId } },
+      res,
+      () => during(log),
+    );
+    for (const listener of listeners[end] ?? []) listener();
+    return capture.entries()[0];
+  }
+
+  it('logs an abandoned request as aborted, not as a success', () => {
+    const entry = runMiddleware('/api/tickets', 'r1', () => {}, 'close');
+    expect(entry).toMatchObject({
+      level: 'warn',
+      outcome: 'aborted',
+      status_code: 499,
+    });
+  });
+
+  it('adds up repeated work, groups by route and rejects unsafe request ids', () => {
+    const entry = runMiddleware(
+      '/api/tickets/3f2b8f0e-6f0e-4c55-9a4e-0d6a3a1b2c3d/messages',
+      'bad id\n{"level":"error"}',
+      (log) => {
+        log.current().increment('db', { operations: 1, duration_ms: 1.5 });
+        log.current().increment('db', { operations: 1, duration_ms: 2.5 });
+      },
+      'finish',
+    );
+    expect(entry).toMatchObject({
+      'http.route': '/api/tickets/:id/messages',
+      db: { operations: 2, duration_ms: 4 },
+    });
+    expect(entry.request_id).toMatch(/^[0-9a-f-]{36}$/);
   });
 });

@@ -23,32 +23,47 @@ import {
   ilike,
   inArray,
   isNull,
+  isPgUniqueViolation,
   messages,
   or,
-  sql,
   ticketAiAnalyses,
   ticketAttachments,
   tickets,
   users,
+  type SQL,
 } from '@support-system/db';
 import {
   AppErrors,
   err,
+  isAppError,
   ok,
   type AppError,
   type Result,
 } from '@support-system/result';
-import type { AuthenticatedUser } from '@/types/express.d.ts';
+import { enqueueClassification } from '@/ai/queue.js';
+import config from '@/config/environment.js';
+import type {
+  AuthenticatedUser,
+  UploadedAttachment,
+} from '@/types/express.d.ts';
 import database from '@/utils/db.js';
+import {
+  runOnce,
+  type IdempotencyRequest,
+  type Replayable,
+} from '@/utils/idempotency.js';
 import {
   buildPaginationMeta,
   calculateOffset,
   escapeLikePattern,
 } from '@/utils/pagination.js';
 import {
-  deleteFilePathBestEffort,
-  deleteStoredFileBestEffort,
+  buildAttachmentPathname,
+  deleteBlobsBestEffort,
+  getBlobStorage,
+  isOwnedAttachmentPathname,
   sanitizeOriginalFilename,
+  validateAttachmentType,
 } from '@/utils/storage.js';
 
 const AGENT_ONLY_UPDATE_KEYS = new Set([
@@ -60,12 +75,13 @@ const AGENT_ONLY_UPDATE_KEYS = new Set([
 
 const DESCRIPTION_PREVIEW_LENGTH = 160;
 
-export interface UploadedAttachmentFile {
-  originalname: string;
-  filename: string;
-  mimetype: string;
-  size: number;
-  path: string;
+interface ResolvedTicketAttachment {
+  originalName: string;
+  storedName: string;
+  mimeType: string;
+  sizeBytes: number;
+  /** False when the browser put it in storage itself. */
+  uploadedHere: boolean;
 }
 
 interface TicketCoreRow {
@@ -83,6 +99,7 @@ interface TicketCoreRow {
   customerId: string;
   customerName: string;
   customerEmail: string;
+  version: number;
 }
 
 interface AssigneeSummary {
@@ -92,6 +109,30 @@ interface AssigneeSummary {
 
 function visibilityPredicate(actor: AuthenticatedUser) {
   return actor.role === 'agent' ? undefined : eq(tickets.customerId, actor.id);
+}
+
+/**
+ * Matching tickets by text and by customer are separate, UNIONed lookups: one OR
+ * across both tables can't use the trigram indexes and reads every ticket.
+ */
+function searchPredicate(actor: AuthenticatedUser, term: string): SQL {
+  const pattern = `%${escapeLikePattern(term)}%`;
+  const client = database.client();
+  const byText = client
+    .select({ id: tickets.id })
+    .from(tickets)
+    .where(
+      or(ilike(tickets.subject, pattern), ilike(tickets.description, pattern)),
+    );
+  if (actor.role !== 'agent') {
+    return inArray(tickets.id, byText);
+  }
+  const byCustomer = client
+    .select({ id: tickets.id })
+    .from(tickets)
+    .innerJoin(users, eq(tickets.customerId, users.id))
+    .where(or(ilike(users.name, pattern), ilike(users.email, pattern)));
+  return inArray(tickets.id, byText.union(byCustomer));
 }
 
 function toDescriptionPreview(description: string): string {
@@ -172,6 +213,7 @@ function toTicketDetailDto(
       ? {
           aiAnalysis,
           firstResponseAt: row.firstResponseAt?.toISOString() ?? null,
+          version: row.version,
         }
       : {}),
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
@@ -185,96 +227,205 @@ export const ticketService = {
   async create(
     actor: AuthenticatedUser,
     input: CreateTicketRequest,
-    file?: UploadedAttachmentFile,
-  ): Promise<Result<{ ticket: TicketDetailDto }, AppError>> {
-    const txResult = await database.tx(async (tx) => {
-      const [created] = await tx
-        .insert(tickets)
-        .values({
-          customerId: actor.id,
-          subject: input.subject,
-          description: input.description,
-          category: input.category,
-          priority: input.priority,
-          status: 'new',
-        })
-        .returning({
-          id: tickets.id,
-          subject: tickets.subject,
-          description: tickets.description,
-          category: tickets.category,
-          priority: tickets.priority,
-          status: tickets.status,
-          assignedAgentId: tickets.assignedAgentId,
-          firstResponseAt: tickets.firstResponseAt,
-          resolvedAt: tickets.resolvedAt,
-          createdAt: tickets.createdAt,
-          updatedAt: tickets.updatedAt,
+    uploadedFile?: UploadedAttachment,
+    idempotency?: IdempotencyRequest,
+  ): Promise<Result<Replayable<{ ticket: TicketDetailDto }>, AppError>> {
+    if (uploadedFile && input.attachment) {
+      return err(
+        AppErrors.validation('Validation failed', {
+          issues: [
+            {
+              path: 'attachment',
+              message:
+                'Provide either a multipart attachment or an uploaded blob reference, not both',
+            },
+          ],
+        }),
+      );
+    }
+
+    let attachmentRecord: ResolvedTicketAttachment | undefined;
+
+    if (uploadedFile) {
+      const checked = validateAttachmentType(
+        uploadedFile.mimeType,
+        uploadedFile.originalName,
+      );
+      if (!checked.ok) {
+        return err(
+          AppErrors.validation('Validation failed', {
+            issues: [{ path: 'attachment', message: checked.reason }],
+          }),
+        );
+      }
+
+      const pathname = buildAttachmentPathname(actor.id, checked.extension);
+      try {
+        const stored = await getBlobStorage().put({
+          pathname,
+          body: uploadedFile.buffer,
+          contentType: checked.mimeType,
         });
-
-      if (!created) {
-        return null;
+        attachmentRecord = {
+          originalName: sanitizeOriginalFilename(uploadedFile.originalName),
+          storedName: stored.pathname,
+          mimeType: checked.mimeType,
+          sizeBytes: stored.size,
+          uploadedHere: true,
+        };
+      } catch (cause) {
+        return err(
+          isAppError(cause)
+            ? cause
+            : AppErrors.externalService(
+                'Vercel Blob',
+                'Failed to store attachment',
+                { cause },
+              ),
+        );
+      }
+    } else if (input.attachment) {
+      const { pathname, originalName } = input.attachment;
+      if (!isOwnedAttachmentPathname(actor.id, pathname)) {
+        return err(
+          AppErrors.validation('Validation failed', {
+            issues: [
+              { path: 'attachment', message: 'Invalid attachment reference' },
+            ],
+          }),
+        );
       }
 
-      const createdAttachments: TicketAttachmentDto[] = [];
-      if (file) {
-        const [att] = await tx
-          .insert(ticketAttachments)
-          .values({
-            ticketId: created.id,
-            uploadedBy: actor.id,
-            originalName: sanitizeOriginalFilename(file.originalname),
-            storedName: file.filename,
-            mimeType: file.mimetype,
-            sizeBytes: file.size,
-          })
-          .returning({
-            id: ticketAttachments.id,
-            originalName: ticketAttachments.originalName,
-            mimeType: ticketAttachments.mimeType,
-            sizeBytes: ticketAttachments.sizeBytes,
-            createdAt: ticketAttachments.createdAt,
-          });
-
-        if (att) {
-          createdAttachments.push({
-            id: att.id,
-            originalName: att.originalName,
-            mimeType: att.mimeType,
-            sizeBytes: att.sizeBytes,
-            createdAt: att.createdAt.toISOString(),
-          });
-        }
+      let meta;
+      try {
+        meta = await getBlobStorage().head(pathname);
+      } catch (cause) {
+        return err(
+          isAppError(cause)
+            ? cause
+            : AppErrors.externalService(
+                'Vercel Blob',
+                'Failed to verify uploaded attachment',
+                { cause },
+              ),
+        );
       }
 
-      return { created, attachments: createdAttachments };
-    }, 'tickets.create');
-
-    if (txResult.isErr()) {
-      if (file?.path) {
-        await deleteFilePathBestEffort(file.path);
+      if (!meta) {
+        return err(
+          AppErrors.validation('Validation failed', {
+            issues: [
+              {
+                path: 'attachment',
+                message: 'Uploaded attachment not found or expired',
+              },
+            ],
+          }),
+        );
       }
-      return txResult;
+
+      if (meta.size <= 0 || meta.size > config.upload.maxBytes) {
+        await deleteBlobsBestEffort(pathname);
+        return err(
+          AppErrors.validation('Validation failed', {
+            issues: [
+              {
+                path: 'attachment',
+                message: `Attachment exceeds maximum size of ${Math.floor(config.upload.maxBytes / (1024 * 1024))} MB`,
+              },
+            ],
+          }),
+        );
+      }
+
+      const checked = validateAttachmentType(meta.contentType, originalName);
+      if (!checked.ok) {
+        await deleteBlobsBestEffort(pathname);
+        return err(
+          AppErrors.validation('Validation failed', {
+            issues: [{ path: 'attachment', message: checked.reason }],
+          }),
+        );
+      }
+
+      attachmentRecord = {
+        originalName: sanitizeOriginalFilename(originalName),
+        storedName: meta.pathname,
+        mimeType: checked.mimeType,
+        sizeBytes: meta.size,
+        uploadedHere: false,
+      };
     }
 
-    if (!txResult.value) {
-      if (file?.path) {
-        await deleteFilePathBestEffort(file.path);
-      }
-      return err(AppErrors.internal('Failed to create ticket'));
+    const result = await database.tx(
+      async (tx) =>
+        runOnce(tx, idempotency, async () => {
+          const [created] = await tx
+            .insert(tickets)
+            .values({
+              customerId: actor.id,
+              subject: input.subject,
+              description: input.description,
+              category: input.category,
+              priority: input.priority,
+              status: 'new',
+            })
+            .returning();
+          if (!created) {
+            throw AppErrors.internal('Failed to create ticket');
+          }
+
+          const attachments: TicketAttachmentDto[] = [];
+          if (attachmentRecord) {
+            const { uploadedHere: _, ...file } = attachmentRecord;
+            const [saved] = await tx
+              .insert(ticketAttachments)
+              .values({ ...file, ticketId: created.id, uploadedBy: actor.id })
+              .returning();
+            if (!saved) {
+              throw AppErrors.internal('Failed to save attachment');
+            }
+            attachments.push({
+              id: saved.id,
+              originalName: saved.originalName,
+              mimeType: saved.mimeType,
+              sizeBytes: saved.sizeBytes,
+              createdAt: saved.createdAt.toISOString(),
+            });
+          }
+
+          await enqueueClassification(tx, created.id);
+
+          const core: TicketCoreRow = {
+            ...created,
+            customerName: actor.name,
+            customerEmail: actor.email,
+          };
+          return {
+            ticket: toTicketDetailDto(core, null, attachments, [], null, actor),
+          };
+        }),
+      'tickets.create',
+    );
+
+    // A failed or replayed create leaves the copy this request stored unused.
+    // A blob the browser uploaded stays: a retry names the same one, and it may
+    // already belong to the ticket the first attempt created.
+    if (
+      attachmentRecord?.uploadedHere &&
+      (result.isErr() || result.value.replayed)
+    ) {
+      await deleteBlobsBestEffort(attachmentRecord.storedName);
     }
-
-    const { created, attachments } = txResult.value;
-    const coreRow: TicketCoreRow = {
-      ...created,
-      customerId: actor.id,
-      customerName: actor.name,
-      customerEmail: actor.email,
-    };
-
-    return ok({
-      ticket: toTicketDetailDto(coreRow, null, attachments, [], null, actor),
-    });
+    if (result.isErr() && isPgUniqueViolation(result.error.cause)) {
+      return err(
+        AppErrors.conflict('This attachment is already linked to a ticket', {
+          resource: 'attachment',
+          field: 'attachment.pathname',
+        }),
+      );
+    }
+    return result;
   },
 
   async list(
@@ -305,48 +456,25 @@ export const ticketService = {
       }
     }
 
-    if (query.q && query.q.length > 0) {
-      const pattern = `%${escapeLikePattern(query.q)}%`;
-      const searchCond =
-        actor.role === 'agent'
-          ? or(
-              ilike(tickets.subject, pattern),
-              ilike(tickets.description, pattern),
-              ilike(users.name, pattern),
-              ilike(users.email, pattern),
-            )
-          : or(
-              ilike(tickets.subject, pattern),
-              ilike(tickets.description, pattern),
-            );
-      conditions.push(searchCond);
+    if (query.q) {
+      conditions.push(searchPredicate(actor, query.q));
     }
 
     const whereClause = and(...conditions.filter(Boolean));
     const offset = calculateOffset(query.page, query.limit);
 
-    const priorityRank = sql<number>`CASE ${tickets.priority}
-      WHEN 'urgent' THEN 4
-      WHEN 'high' THEN 3
-      WHEN 'medium' THEN 2
-      ELSE 1
-    END`;
-
+    // Each list matches an index read in one direction. The priority enum is
+    // declared low to urgent, so Postgres already sorts it by urgency.
     const direction = query.order === 'asc' ? asc : desc;
-    const primaryOrder =
-      query.sort === 'priority'
-        ? direction(priorityRank)
-        : query.sort === 'createdAt'
-          ? direction(tickets.createdAt)
-          : direction(tickets.updatedAt);
+    const sortColumns = {
+      priority: [tickets.priority, tickets.updatedAt, tickets.id],
+      createdAt: [tickets.createdAt, tickets.id],
+      updatedAt: [tickets.updatedAt, tickets.id],
+    }[query.sort];
 
     const listResult = await database.query(async (client) => {
       const [totalRow, rows] = await Promise.all([
-        client
-          .select({ total: count() })
-          .from(tickets)
-          .innerJoin(users, eq(tickets.customerId, users.id))
-          .where(whereClause),
+        client.select({ total: count() }).from(tickets).where(whereClause),
         client
           .select({
             id: tickets.id,
@@ -360,6 +488,7 @@ export const ticketService = {
             resolvedAt: tickets.resolvedAt,
             createdAt: tickets.createdAt,
             updatedAt: tickets.updatedAt,
+            version: tickets.version,
             customerId: users.id,
             customerName: users.name,
             customerEmail: users.email,
@@ -367,7 +496,7 @@ export const ticketService = {
           .from(tickets)
           .innerJoin(users, eq(tickets.customerId, users.id))
           .where(whereClause)
-          .orderBy(primaryOrder, desc(tickets.updatedAt), desc(tickets.id))
+          .orderBy(...sortColumns.map((column) => direction(column)))
           .limit(query.limit)
           .offset(offset),
       ]);
@@ -484,6 +613,7 @@ export const ticketService = {
           resolvedAt: tickets.resolvedAt,
           createdAt: tickets.createdAt,
           updatedAt: tickets.updatedAt,
+          version: tickets.version,
           customerId: users.id,
           customerName: users.name,
           customerEmail: users.email,
@@ -533,7 +663,7 @@ export const ticketService = {
             .from(messages)
             .innerJoin(users, eq(messages.senderId, users.id))
             .where(messageWhere)
-            .orderBy(asc(messages.createdAt)),
+            .orderBy(asc(messages.createdAt), asc(messages.id)),
           row.assignedAgentId
             ? client
                 .select({ id: users.id, name: users.name })
@@ -548,6 +678,7 @@ export const ticketService = {
                   priority: ticketAiAnalyses.priority,
                   summary: ticketAiAnalyses.summary,
                   suggestedResolution: ticketAiAnalyses.suggestedResolution,
+                  sentiment: ticketAiAnalyses.sentiment,
                   model: ticketAiAnalyses.model,
                   createdAt: ticketAiAnalyses.createdAt,
                 })
@@ -613,6 +744,7 @@ export const ticketService = {
           priority: aiAnalysis.priority,
           summary: aiAnalysis.summary,
           suggestedResolution: aiAnalysis.suggestedResolution,
+          sentiment: aiAnalysis.sentiment,
           model: aiAnalysis.model,
           createdAt: aiAnalysis.createdAt.toISOString(),
         }
@@ -675,7 +807,11 @@ export const ticketService = {
       const input = parsed.data;
       const txResult = await database.tx(async (tx) => {
         const [current] = await tx
-          .select({ id: tickets.id, status: tickets.status })
+          .select({
+            id: tickets.id,
+            status: tickets.status,
+            version: tickets.version,
+          })
           .from(tickets)
           .where(
             and(eq(tickets.id, ticketId), eq(tickets.customerId, actor.id)),
@@ -697,9 +833,13 @@ export const ticketService = {
             ...(input.description !== undefined
               ? { description: input.description }
               : {}),
+            version: current.version + 1,
             updatedAt: new Date(),
           })
           .where(eq(tickets.id, current.id));
+
+        // The analysis described the old text.
+        await enqueueClassification(tx, current.id);
 
         return { outcome: 'updated' as const };
       }, 'tickets.update.customer');
@@ -742,6 +882,7 @@ export const ticketService = {
           id: tickets.id,
           status: tickets.status,
           resolvedAt: tickets.resolvedAt,
+          version: tickets.version,
         })
         .from(tickets)
         .where(eq(tickets.id, ticketId))
@@ -750,6 +891,12 @@ export const ticketService = {
 
       if (!current) {
         return { outcome: 'not_found' as const };
+      }
+      if (
+        input.expectedVersion !== undefined &&
+        input.expectedVersion !== current.version
+      ) {
+        return { outcome: 'stale' as const };
       }
 
       if (
@@ -795,6 +942,7 @@ export const ticketService = {
             ? { assignedAgentId: input.assignedAgentId }
             : {}),
           resolvedAt: nextResolvedAt,
+          version: current.version + 1,
           updatedAt: now,
         })
         .where(eq(tickets.id, current.id));
@@ -807,6 +955,14 @@ export const ticketService = {
     }
     if (txResult.value.outcome === 'not_found') {
       return err(AppErrors.notFound('Ticket', ticketId));
+    }
+    if (txResult.value.outcome === 'stale') {
+      return err(
+        AppErrors.conflict(
+          'This ticket changed since you opened it. Check the latest version and try again.',
+          { resource: 'ticket', field: 'expectedVersion' },
+        ),
+      );
     }
     if (txResult.value.outcome === 'invalid_agent') {
       return err(
@@ -873,12 +1029,8 @@ export const ticketService = {
       );
     }
 
-    // Best-effort post-commit disk cleanup for deleted attachment files.
-    await Promise.all(
-      txResult.value.storedNames.map((name) =>
-        deleteStoredFileBestEffort(name),
-      ),
-    );
+    // Best-effort post-commit blob cleanup for deleted attachment files.
+    await deleteBlobsBestEffort(txResult.value.storedNames);
 
     return ok(undefined);
   },

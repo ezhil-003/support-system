@@ -6,4 +6,8 @@ export * from './tickets.js';
 export * from './messages.js';
 export * from './ticketAttachments.js';
 export * from './ticketAiAnalyses.js';
+export * from './aiJobs.js';
 export * from './knowledgeBase.js';
+export * from './aiUsage.js';
+export * from './retrieval.js';
+export * from './ticketSummaries.js';

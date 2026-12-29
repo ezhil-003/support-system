@@ -1,43 +1,50 @@
-import { Link, createFileRoute } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useDeferredValue } from 'react';
+import {
+  Link,
+  createFileRoute,
+  stripSearchParams,
+} from '@tanstack/react-router';
+import { useSuspenseQuery } from '@tanstack/react-query';
 import { TICKET_STATUSES, ticketStatusSchema } from '@support-system/contracts';
-import { z } from 'zod';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { AsyncBoundary } from '@/components/ui/AsyncBoundary';
 import { buttonClass } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { Pagination } from '@/components/ui/Pagination';
 import { SearchBox } from '@/components/ui/SearchBox';
 import { Select } from '@/components/ui/Select';
-import { EmptyState, ErrorState } from '@/components/ui/States';
+import { EmptyState } from '@/components/ui/States';
 import { ListSkeleton } from '@/features/tickets/components/ListSkeleton';
 import { TicketRows } from '@/features/tickets/components/TicketRows';
 import { ticketListQuery } from '@/features/tickets/queries';
+import {
+  customerListDefaults,
+  customerListSearch,
+  hasFilters,
+  toListParams,
+  type CustomerListSearch,
+} from '@/features/tickets/search';
+import { cn } from '@/lib/cn';
 import { STATUS_LABEL } from '@/lib/constants';
-import { pageTitle } from '@/lib/title';
-
-const searchSchema = z.object({
-  page: z.coerce.number().int().min(1).optional().catch(undefined),
-  status: ticketStatusSchema.optional().catch(undefined),
-  q: z.string().max(100).optional().catch(undefined),
-});
-
-const LIMIT = 10;
+import { pageHead } from '@/lib/title';
 
 export const Route = createFileRoute('/_authed/customer/')({
-  validateSearch: searchSchema,
-  head: () => ({ meta: [{ title: pageTitle('My tickets') }] }),
+  validateSearch: customerListSearch,
+  search: { middlewares: [stripSearchParams(customerListDefaults)] },
+  loaderDeps: ({ search }) => search,
+  // Started, not awaited: the page renders now and the list streams into it.
+  loader: ({ context, deps }) => {
+    void context.queryClient.prefetchQuery(ticketListQuery(toListParams(deps)));
+  },
+  head: () => pageHead('My tickets'),
   component: MyTickets,
 });
 
 function MyTickets() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { page = 1, status, q = '' } = search;
-
-  const query = useQuery(
-    ticketListQuery({ page, limit: LIMIT, status, q: q || undefined }),
-  );
-  const filtered = Boolean(status || q);
+  // The old rows stay, dimmed, while the next ones load.
+  const shown = useDeferredValue(search);
 
   return (
     <div className="space-y-6">
@@ -59,12 +66,12 @@ function MyTickets() {
           </label>
           <Select
             id="status-filter"
-            value={status ?? ''}
+            value={search.status ?? ''}
             onChange={(e) =>
               void navigate({
                 search: (prev) => ({
                   ...prev,
-                  page: undefined,
+                  page: 1,
                   status: ticketStatusSchema.safeParse(e.target.value).data,
                 }),
               })
@@ -81,72 +88,64 @@ function MyTickets() {
         <SearchBox
           label="Search your tickets"
           placeholder="Search subject or description"
-          value={q}
-          onCommit={(value) =>
+          value={search.q}
+          onCommit={(q) =>
             void navigate({
-              search: (prev) => ({
-                ...prev,
-                page: undefined,
-                q: value || undefined,
-              }),
+              search: (prev) => ({ ...prev, page: 1, q }),
               replace: true,
             })
           }
         />
       </div>
 
-      {query.isPending ? (
-        <ListSkeleton />
-      ) : query.isError ? (
-        <ErrorState
-          error={query.error}
-          onRetry={() => void query.refetch()}
-          title="We couldn't load your tickets"
-        />
-      ) : query.data.data.length === 0 ? (
-        filtered ? (
-          <EmptyState
-            title="No tickets match your filters"
-            action={
-              <Link
-                to="/customer"
-                search={{}}
-                className={buttonClass('secondary')}
-              >
-                Clear filters
-              </Link>
-            }
-          />
-        ) : (
-          <EmptyState
-            title="You haven't raised any tickets yet"
-            description="When something goes wrong, tell us here and an agent will pick it up."
-            action={
-              <Link
-                to="/customer/tickets/new"
-                className={buttonClass('primary')}
-              >
-                Create your first ticket
-              </Link>
-            }
-          />
-        )
-      ) : (
-        <>
-          <TicketRows tickets={query.data.data} />
-          {query.data.meta ? (
-            <Pagination
-              page={query.data.meta.page}
-              limit={query.data.meta.limit}
-              total={query.data.meta.total}
-              totalPages={query.data.meta.totalPages}
-              onPage={(p) =>
-                void navigate({ search: (prev) => ({ ...prev, page: p }) })
-              }
-            />
-          ) : null}
-        </>
-      )}
+      <AsyncBoundary
+        fallback={<ListSkeleton />}
+        errorTitle="We couldn't load your tickets"
+        resetKey={JSON.stringify(shown)}
+      >
+        <div
+          aria-busy={shown !== search}
+          className={cn('space-y-6', shown !== search && 'opacity-60')}
+        >
+          <Results search={shown} />
+        </div>
+      </AsyncBoundary>
     </div>
+  );
+}
+
+function Results({ search }: { search: CustomerListSearch }) {
+  const { data } = useSuspenseQuery(ticketListQuery(toListParams(search)));
+
+  if (data.data.length > 0) {
+    return (
+      <>
+        <TicketRows tickets={data.data} />
+        {data.meta ? <Pagination {...data.meta} /> : null}
+      </>
+    );
+  }
+  if (hasFilters(search)) {
+    return (
+      <EmptyState
+        title="No tickets match your filters"
+        action={
+          <Link to="/customer" className={buttonClass('secondary')}>
+            Clear filters
+          </Link>
+        }
+      />
+    );
+  }
+  return (
+    <EmptyState
+      title="You haven't raised any tickets yet"
+      description="A failed webhook delivery, a billing question or an account change: tell us here and an agent will pick it up."
+      action={
+        <Link to="/customer/tickets/new" className={buttonClass('primary')}>
+          Create your first ticket
+        </Link>
+      }
+    />
   );
 }

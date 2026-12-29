@@ -1,12 +1,16 @@
-import ReactDOM from 'react-dom/client';
+import { createRoot } from 'react-dom/client';
 import { RouterProvider } from '@tanstack/react-router';
 import { getRouter } from './router';
 
 const router = getRouter();
 
-const rootElement = document.getElementById('app')!;
-
-if (!rootElement.innerHTML) {
-  const root = ReactDOM.createRoot(rootElement);
-  root.render(<RouterProvider router={router} />);
+// Fetch the first page's code now, next to the session check. The router would
+// only ask for it after the check has finished.
+const [matchedRoutes] = router.getMatchedRoutes(router.latestLocation.pathname);
+for (const route of matchedRoutes) {
+  router.loadRouteChunk(route)?.catch(() => undefined);
 }
+
+createRoot(document.getElementById('app')!).render(
+  <RouterProvider router={router} />,
+);

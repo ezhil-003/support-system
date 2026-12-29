@@ -1,18 +1,21 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useRouter } from '@tanstack/react-router';
-import type { PublicUser } from '@support-system/contracts';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  useNavigate,
+  useRouteContext,
+  useRouter,
+} from '@tanstack/react-router';
+import type { PublicUser, RegisterRequest } from '@support-system/contracts';
 import { toast } from '@/components/ui/toast-store';
 import { roleHome } from '@/lib/constants';
 import { safeRedirect } from '@/lib/redirect';
+import { useRetrySafeWrite } from '@/lib/retry-safe-write';
 import { login, logoutRequest, register } from './api';
-import { authKeys, profileQuery } from './queries';
+import { authKeys } from './queries';
 import { clearToken, setToken } from './storage';
 
 /** Only valid below `_authed`, where the guard has already loaded the profile. */
 export function useUser(): PublicUser {
-  const { data } = useQuery(profileQuery);
-  if (!data) throw new Error('useUser called outside an authenticated route');
-  return data;
+  return useRouteContext({ from: '/_authed', select: ({ user }) => user });
 }
 
 export function useLogin(redirect?: string) {
@@ -38,9 +41,11 @@ export function useLogin(redirect?: string) {
 
 export function useRegister() {
   const navigate = useNavigate();
+  const write = useRetrySafeWrite();
 
   return useMutation({
-    mutationFn: register,
+    mutationFn: (input: RegisterRequest) =>
+      write.run(input, ({ key }) => register(input, key)),
     onSuccess: async () => {
       toast.success('Account created. Please sign in.');
       await navigate({ to: '/login', search: {} });
@@ -57,8 +62,9 @@ export function useLogout() {
     // The token is dropped locally even if revocation fails (e.g. already expired).
     onSettled: async () => {
       clearToken();
-      queryClient.clear();
+      // Leave first: clearing under an open page would make it fetch again.
       await navigate({ to: '/login', search: {} });
+      queryClient.clear();
     },
   });
 }

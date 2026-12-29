@@ -4,3 +4,4 @@ export * from './auth.js';
 export * from './tickets.js';
 export * from './messages.js';
 export * from './ai.js';
+export * from './insights.js';

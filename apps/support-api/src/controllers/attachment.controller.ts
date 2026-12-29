@@ -1,10 +1,18 @@
-import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import type { Request, Response } from 'express';
-import type { AttachmentParams } from '@support-system/contracts';
+import {
+  attachmentParamsSchema,
+  createAttachmentUploadTokenRequestSchema,
+  createAttachmentUploadTokenResponseDataSchema,
+} from '@support-system/contracts';
 import { AppErrors } from '@support-system/result';
-import { getValidatedParams } from '@/middlewares/validate.js';
+import { Constants } from '@/config/constants.js';
+import { validated } from '@/middlewares/validate.js';
 import { attachmentService } from '@/services/attachment.service.js';
 import appLogger from '@/utils/logger.js';
+import { sendValidated } from '@/utils/response.js';
+import { currentUser } from '@/utils/current-user.js';
 import { unwrapOrThrow } from '@/utils/result.js';
 
 function encodeContentDispositionFilename(filename: string): string {
@@ -15,19 +23,35 @@ function encodeContentDispositionFilename(filename: string): string {
 }
 
 export const attachmentController = {
-  async download(req: Request, res: Response): Promise<void> {
-    if (!req.user) {
-      throw AppErrors.unauthorized('Authentication required', 'missing_user');
-    }
+  async createUploadToken(req: Request, res: Response): Promise<void> {
+    const user = currentUser(req);
+    const input = validated(req, createAttachmentUploadTokenRequestSchema);
+    const data = unwrapOrThrow(
+      await attachmentService.createUploadToken(user, input),
+    );
 
-    const { id: ticketId, attachmentId } =
-      getValidatedParams<AttachmentParams>(req);
+    appLogger.current().business('attachment', {
+      action: 'create_upload_token',
+      size_bytes: input.sizeBytes,
+      access: data.access,
+    });
+
+    sendValidated(
+      res,
+      Constants.HTTP_STATUS.OK,
+      createAttachmentUploadTokenResponseDataSchema,
+      data,
+    );
+  },
+
+  async download(req: Request, res: Response): Promise<void> {
+    const user = currentUser(req);
+    const { id: ticketId, attachmentId } = validated(
+      req,
+      attachmentParamsSchema,
+    );
     const target = unwrapOrThrow(
-      await attachmentService.getDownloadTarget(
-        req.user,
-        ticketId,
-        attachmentId,
-      ),
+      await attachmentService.getDownloadTarget(user, ticketId, attachmentId),
     );
 
     appLogger.current().business('attachment', {
@@ -39,6 +63,7 @@ export const attachmentController = {
 
     res.setHeader('Content-Type', target.mimeType);
     res.setHeader('Content-Length', String(target.sizeBytes));
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader(
       'Content-Disposition',
@@ -46,14 +71,19 @@ export const attachmentController = {
     );
 
     await new Promise<void>((resolveStream, rejectStream) => {
-      const stream = createReadStream(target.fullPath);
+      const stream = Readable.fromWeb(
+        target.stream as unknown as NodeWebReadableStream<Uint8Array>,
+      );
       stream.on('error', (cause) => {
         rejectStream(
           AppErrors.internal('Failed to stream attachment file', cause),
         );
       });
       res.on('finish', resolveStream);
-      res.on('close', resolveStream);
+      res.on('close', () => {
+        stream.destroy();
+        resolveStream();
+      });
       stream.pipe(res);
     });
   },

@@ -1,12 +1,18 @@
+# `docker compose up -d db`            database only, for `pnpm dev`
+# `docker compose --profile app up --build`   the whole application
+name: support-system
+
 services:
   db:
-    image: postgres:17
+    # Postgres with pgvector, which migration 0002 needs.
+    image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: support_system
     ports:
-      - '5432:5432'
+      # Local development only. Change DB_PORT if Postgres already runs here.
+      - '127.0.0.1:${DB_PORT:-5432}:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -14,6 +20,62 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  migrate:
+    profiles: [app]
+    build:
+      context: .
+      target: migrate
+    environment: &server-env
+      DB_URL: postgresql://postgres:postgres@db:5432/support_system
+      # Read from the shell or the root .env. The API will not start without it.
+      JWT_SECRET: ${JWT_SECRET:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    profiles: [app]
+    build:
+      context: .
+      target: api
+    environment:
+      <<: *server-env
+      HOST: 0.0.0.0
+      PORT: 4000
+      CLIENT_URL: http://localhost:${WEB_PORT:-3000}
+      AI_ENABLED: ${AI_ENABLED:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      AI_EXTRA_BODY: ${AI_EXTRA_BODY:-}
+      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-}
+      AI_DAILY_TOKEN_BUDGET: ${AI_DAILY_TOKEN_BUDGET:-}
+      AI_CACHE_ENABLED: ${AI_CACHE_ENABLED:-}
+      EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      KB_STRATEGY: ${KB_STRATEGY:-}
+      BLOB_READ_WRITE_TOKEN: ${BLOB_READ_WRITE_TOKEN:-}
+    ports:
+      - '127.0.0.1:${API_PORT:-4000}:4000'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    profiles: [app]
+    build:
+      context: .
+      target: web
+      args:
+        VITE_API_URL: http://localhost:${API_PORT:-4000}
+        VITE_APP_TITLE: ${VITE_APP_TITLE:-Support Portal}
+    ports:
+      - '127.0.0.1:${WEB_PORT:-3000}:80'
+    depends_on:
+      - api
 
 volumes:
   pgdata:

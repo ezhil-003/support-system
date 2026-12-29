@@ -10,12 +10,12 @@ import {
   CategoryChip,
   PriorityBadge,
 } from '@/features/tickets/components/Badges';
-import { useUpdateTicket } from '@/features/tickets/queries';
+import { useAgentUpdateTicket } from '@/features/tickets/queries';
 import { formatDateTime, formatRelative } from '@/lib/format';
 
 export function AiAnalysisPanel({ ticket }: { ticket: TicketDetailDto }) {
   const classify = useClassifyTicket(ticket.id);
-  const update = useUpdateTicket(ticket.id);
+  const update = useAgentUpdateTicket(ticket.id);
   const [aiError, setAiError] = useState<string | null>(null);
 
   const analysis = ticket.aiAnalysis ?? null;
@@ -64,7 +64,7 @@ export function AiAnalysisPanel({ ticket }: { ticket: TicketDetailDto }) {
         title="AI analysis"
         action={
           <span className="text-[11px] font-bold text-ink-faint">
-            AI suggestion — review before use
+            AI suggestion, review before use
           </span>
         }
       />
@@ -106,6 +106,11 @@ export function AiAnalysisPanel({ ticket }: { ticket: TicketDetailDto }) {
               <div className="flex flex-wrap items-center gap-2">
                 <CategoryChip category={analysis.category} />
                 <PriorityBadge priority={analysis.priority} />
+                {analysis.sentiment ? (
+                  <span className="text-[11px] font-bold text-ink-soft">
+                    Customer sounds {analysis.sentiment}
+                  </span>
+                ) : null}
                 <Button
                   variant="primary"
                   size="sm"

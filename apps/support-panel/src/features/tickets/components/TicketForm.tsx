@@ -22,10 +22,11 @@ import { formatAiErrorMessage, useClassifyTicket } from '@/features/ai/queries';
 import { CATEGORY_LABEL, PRIORITY_LABEL } from '@/lib/constants';
 import { focusInvalidInActiveForm, schemaValidator } from '@/lib/forms';
 import { useCreateTicket } from '../queries';
+import { HelpSuggestions } from './HelpSuggestions';
 
 const MAX_DESCRIPTION = 5000;
 
-/** The contract schema plus the file, which travels as multipart rather than JSON. */
+/** The contract schema plus the selected File, uploaded directly to Vercel Blob before submit. */
 const ticketFormSchema = createTicketRequestSchema.extend({
   attachment: z.instanceof(File).nullable(),
 });
@@ -96,6 +97,10 @@ export function TicketForm() {
             <field.TextField label="Subject" required maxLength={200} />
           )}
         </form.AppField>
+
+        <form.Subscribe selector={(state) => state.values.subject}>
+          {(subject) => <HelpSuggestions subject={subject} />}
+        </form.Subscribe>
 
         <form.Subscribe selector={(state) => state.values.description.length}>
           {(length) => (

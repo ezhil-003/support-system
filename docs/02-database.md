@@ -35,6 +35,8 @@ export const TICKET_STATUSES = [
   'in_progress',
   'resolved',
 ] as const;
+// Stored as text, not a Postgres enum.
+export const TICKET_SENTIMENTS = ['negative', 'neutral', 'positive'] as const;
 ```
 
 Postgres: `user_role`, `ticket_category`, `ticket_priority`, `ticket_status`.
@@ -59,22 +61,26 @@ Note: the PDF calls the column `password`; we name it `password_hash` so nobody 
 
 ### 3.2 `tickets` (PDF §5 "Tickets")
 
-| Column              | Type              | Constraints                                      | Notes                                                              |
-| ------------------- | ----------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
-| `id`                | uuid              | PK                                               |                                                                    |
-| `customer_id`       | uuid              | not null, FK → `users.id` **ON DELETE RESTRICT** | owner                                                              |
-| `assigned_agent_id` | uuid              | null, FK → `users.id` **ON DELETE SET NULL**     | must reference a user with role `agent` (checked in service)       |
-| `subject`           | varchar(200)      | not null                                         | 3–200 chars                                                        |
-| `description`       | text              | not null                                         | 10–5000 chars                                                      |
-| `category`          | `ticket_category` | not null, default `general`                      | chosen by customer; agent can change                               |
-| `priority`          | `ticket_priority` | not null, default `medium`                       | chosen by customer; agent can change                               |
-| `status`            | `ticket_status`   | not null, default `new`                          |                                                                    |
-| `first_response_at` | timestamptz       | null                                             | set on first **public agent** reply (response-time tracking, ST-5) |
-| `resolved_at`       | timestamptz       | null                                             | set when status → `resolved`, cleared when it leaves `resolved`    |
-| `created_at`        | timestamptz       | not null                                         |                                                                    |
-| `updated_at`        | timestamptz       | not null                                         | bumped on any change **and** whenever a message is added           |
+| Column              | Type              | Constraints                                      | Notes                                                                                                                           |
+| ------------------- | ----------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                | uuid              | PK                                               |                                                                                                                                 |
+| `customer_id`       | uuid              | not null, FK → `users.id` **ON DELETE RESTRICT** | owner                                                                                                                           |
+| `assigned_agent_id` | uuid              | null, FK → `users.id` **ON DELETE SET NULL**     | must reference a user with role `agent` (checked in service)                                                                    |
+| `subject`           | varchar(200)      | not null                                         | 3–200 chars                                                                                                                     |
+| `description`       | text              | not null                                         | 10–5000 chars                                                                                                                   |
+| `category`          | `ticket_category` | not null, default `general`                      | chosen by customer; agent can change                                                                                            |
+| `priority`          | `ticket_priority` | not null, default `medium`                       | chosen by customer; agent can change                                                                                            |
+| `status`            | `ticket_status`   | not null, default `new`                          |                                                                                                                                 |
+| `first_response_at` | timestamptz       | null                                             | set on first **public agent** reply (response-time tracking, ST-5)                                                              |
+| `resolved_at`       | timestamptz       | null                                             | set when status → `resolved`, cleared when it leaves `resolved`                                                                 |
+| `created_at`        | timestamptz       | not null                                         |                                                                                                                                 |
+| `updated_at`        | timestamptz       | not null                                         | bumped on any change **and** on every public message; not by an internal note, which would tell the customer something happened |
+| `version`           | integer           | not null, default 1                              | +1 on every change; lets an update say which version it was based on (409 if stale)                                             |
 
-Indexes: `(customer_id, created_at desc)`, `(assigned_agent_id)`, `(status)`, `(created_at desc)`. Optional GIN trigram/tsvector for search if the list gets slow (ILIKE is fine at this scale).
+Indexes:
+
+- `(customer_id, updated_at, id)`, `(assigned_agent_id, updated_at, id)`, `(status, updated_at, id)`, `(priority, updated_at, id)`, `(updated_at, id)`, `(created_at, id)`: each one filters **and** delivers rows in list order, so a page of 10 reads about 10 index entries. `id` makes the order total; without it, tickets with equal timestamps can repeat or vanish between pages. PostgreSQL reads them backwards for `desc`.
+- GIN trigram (`pg_trgm`) on `(subject, description)`, and on `users (name, email)`: makes `ILIKE '%…%'` search usable without reading the whole table. Terms shorter than 3 characters can't use it.
 
 ### 3.3 `messages` (PDF §5 "Messages")
 
@@ -110,18 +116,18 @@ No full-text or vector index is needed.
 
 ### 3.5 `ticket_attachments` _(added — "Attachment (optional)")_
 
-| Column          | Type         | Constraints                                                       |
-| --------------- | ------------ | ----------------------------------------------------------------- |
-| `id`            | uuid         | PK                                                                |
-| `ticket_id`     | uuid         | not null, FK → `tickets.id` ON DELETE CASCADE                     |
-| `uploaded_by`   | uuid         | not null, FK → `users.id` RESTRICT                                |
-| `original_name` | varchar(255) | not null (display only, sanitised)                                |
-| `stored_name`   | varchar(255) | not null, unique (random uuid + extension; never user-controlled) |
-| `mime_type`     | varchar(100) | not null                                                          |
-| `size_bytes`    | integer      | not null                                                          |
-| `created_at`    | timestamptz  | not null                                                          |
+| Column          | Type         | Constraints                                                                                       |
+| --------------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| `id`            | uuid         | PK                                                                                                |
+| `ticket_id`     | uuid         | not null, FK → `tickets.id` ON DELETE CASCADE                                                     |
+| `uploaded_by`   | uuid         | not null, FK → `users.id` RESTRICT                                                                |
+| `original_name` | varchar(255) | not null (display only, sanitised)                                                                |
+| `stored_name`   | varchar(255) | not null, unique (Vercel Blob pathname `tickets/<customerId>/<uuid><ext>`; never user-controlled) |
+| `mime_type`     | varchar(100) | not null                                                                                          |
+| `size_bytes`    | integer      | not null                                                                                          |
+| `created_at`    | timestamptz  | not null                                                                                          |
 
-Files are stored under `UPLOAD_DIR` (default `apps/support-api/uploads/`, git-ignored). Deleting a ticket also deletes its files (service step, best-effort, logged).
+Files are stored in **Vercel Blob** (`@vercel/blob`, default `BLOB_ACCESS=private`) under `tickets/<customerId>/<uuid><ext>`. Deleting a ticket also deletes its blobs via `@vercel/blob` `del()` (service step, best-effort, logged).
 
 ### 3.6 `ticket_ai_analyses` _(added — persists AI classification, AI-A1..A4)_
 
@@ -133,7 +139,9 @@ Files are stored under `UPLOAD_DIR` (default `apps/support-api/uploads/`, git-ig
 | `priority`             | `ticket_priority` | not null                                                                                           |
 | `summary`              | text              | not null                                                                                           |
 | `suggested_resolution` | text              | not null                                                                                           |
+| `sentiment`            | varchar(16)       | null; how the customer sounds, from the same call                                                  |
 | `model`                | varchar(100)      | not null (which model produced it — audit)                                                         |
+| `requested_at`         | timestamptz       | not null; when the run read the ticket. A run that read older text never replaces a newer analysis |
 | `created_at`           | timestamptz       | not null                                                                                           |
 
 **Customers never receive rows from this table** ([`09-business-logic.md`](./09-business-logic.md) §3).
@@ -156,19 +164,65 @@ Indexes: `(user_id)`, `(expires_at)`.
 
 ### 3.8 `idempotency_keys` _(added — ACID race-safe request deduplication)_
 
-| Column                      | Type                 | Constraints                             |
-| --------------------------- | -------------------- | --------------------------------------- |
-| `id`                        | uuid                 | PK                                      |
-| `scope`                     | varchar(200)         | not null                                |
-| `key`                       | varchar(128)         | not null                                |
-| `request_hash`              | varchar(64)          | not null (SHA-256 of canonical request) |
-| `status`                    | `idempotency_status` | not null (`in_progress` \| `completed`) |
-| `response_status`           | integer              | null                                    |
-| `response_body`             | jsonb                | null                                    |
-| `expires_at`                | timestamptz          | not null                                |
-| `created_at` / `updated_at` | timestamptz          | not null                                |
+| Column                      | Type                 | Constraints                                                                                              |
+| --------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `id`                        | uuid                 | PK                                                                                                       |
+| `scope`                     | varchar(200)         | not null                                                                                                 |
+| `key`                       | varchar(128)         | not null                                                                                                 |
+| `request_hash`              | varchar(64)          | not null (HMAC-SHA-256 of the canonical request, keyed with a server secret: bodies can hold a password) |
+| `status`                    | `idempotency_status` | not null (`in_progress` \| `completed`)                                                                  |
+| `response_status`           | integer              | null                                                                                                     |
+| `response_body`             | jsonb                | null                                                                                                     |
+| `expires_at`                | timestamptz          | not null                                                                                                 |
+| `created_at` / `updated_at` | timestamptz          | not null                                                                                                 |
 
 Unique index: `(scope, key)`. Index: `(expires_at)`.
+
+The key is claimed and completed **in the same transaction as the write it protects** (`runOnce` in `apps/support-api/src/utils/idempotency.ts`). A crash rolls both back; a concurrent duplicate waits on the unique index and then replays the first result. Expired rows are removed hourly.
+
+### 3.9 `ai_jobs` _(added — classification that survives a restart, D-33)_
+
+| Column       | Type        | Constraints                                                          |
+| ------------ | ----------- | -------------------------------------------------------------------- |
+| `ticket_id`  | uuid        | PK, FK → `tickets.id` ON DELETE CASCADE (at most one job per ticket) |
+| `attempts`   | integer     | not null, default 0                                                  |
+| `run_after`  | timestamptz | not null; when it may next be claimed                                |
+| `claim_id`   | uuid        | null; the run that holds it                                          |
+| `request_id` | varchar(64) | null; the HTTP request that queued it, for the logs                  |
+| `created_at` | timestamptz | not null                                                             |
+
+Index: `(run_after)`. A job is inserted in the transaction that creates or edits the ticket and deleted when it is done or given up.
+
+### 3.10 `ai_usage` _(added — token accounting, D-44)_
+
+One row per AI feature call: `feature`, `model`, `user_id` (null after the user is removed), `input_tokens`, `output_tokens`, `latency_ms`, `outcome`, `cached`, `created_at`. **Counts only, never prompts or answers.** Indexes: `(created_at)`, `(user_id, created_at)`. Feeds the daily budget and the Insights page.
+
+### 3.11 `ticket_summaries` _(added — rolling conversation summary)_
+
+`ticket_id` (PK, FK ON DELETE CASCADE), `summary`, `summarized_through` (timestamptz(6), read and written as text so no microsecond is lost), `message_count`, `model`, `updated_at`. Agent-only. Only messages newer than `summarized_through` are sent to the model next time.
+
+### 3.12 `kb_chunks` _(added — search index, D-41)_
+
+| Column                         | Type         | Constraints                                                            |
+| ------------------------------ | ------------ | ---------------------------------------------------------------------- |
+| `id`                           | uuid         | PK                                                                     |
+| `source`                       | varchar(16)  | `article` \| `ticket`                                                  |
+| `source_id`, `chunk_index`     | varchar, int | concept id or ticket id; **unique** with `source`                      |
+| `ticket_id`                    | uuid         | null; FK → `tickets.id` ON DELETE CASCADE                              |
+| `title`, `keywords`, `content` | text         | ticket rows are redacted and hold public messages only                 |
+| `content_hash`                 | varchar(64)  | unchanged text is not embedded again                                   |
+| `embedding`, `embedding_model` | vector(1024) | null until embedded; rows from another model are ignored by the search |
+| `search_text`                  | tsvector     | generated; title weighted A, keywords B, content C                     |
+
+Indexes: GIN on `search_text`, HNSW (cosine) on `embedding`. **A derived index:** it can be emptied and rebuilt with `pnpm kb:index`.
+
+### 3.13 `answer_cache` _(added)_
+
+PK `(bundle_hash, question_hash)`, `embedding` vector(1024) null, `response` jsonb, `hits`. The question text is not stored. Any article change gives a new `bundle_hash`, which retires every old answer.
+
+### 3.14 `kb_gaps` _(added)_
+
+PK `question_hash`, `question` (redacted, ≤ 300), `times_asked`, `last_asked_at`: the questions the articles could not answer.
 
 ## 4. Relationships
 
@@ -178,7 +232,11 @@ users 1 ──< tickets            (tickets.assigned_agent_id, optional)
 tickets 1 ──< messages  >── 1 users (sender)
 tickets 1 ──< ticket_attachments
 tickets 1 ──1 ticket_ai_analyses
-knowledge_base  (standalone)
+tickets 1 ──1 ai_jobs            (only while work is waiting)
+tickets 1 ──0..1 ticket_summaries
+tickets 1 ──0..1 kb_chunks       (resolved tickets only)
+users 1 ──< ai_usage
+knowledge_base, answer_cache, kb_gaps  (standalone)
 ```
 
 ## 5. Drizzle usage rules
@@ -199,6 +257,8 @@ pnpm db:migrate         # applies pending migrations to DATABASE_URL
 ```
 
 Gotcha: `drizzle.config.ts` reads `process.env.DATABASE_URL` and **does not load `.env` files**. Either export it (`set -a; source apps/support-api/.env; set +a`) or add a small `import 'dotenv/config'` + `packages/db/.env`. Pick one, document in README ([`11-environment-and-setup.md`](./11-environment-and-setup.md)).
+
+**pgvector.** Migration `0002_retrieval_and_usage.sql` starts with `CREATE EXTENSION IF NOT EXISTS vector`. The server must have pgvector installed (Postgres.app and the `pgvector/pgvector` image do), and because it is not a trusted extension, a superuser or the host has to run or allow that statement.
 
 `pnpm db:push` is acceptable for throw-away local experiments only; the repo must always contain real migrations.
 

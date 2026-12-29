@@ -3,6 +3,10 @@ import database from '@/utils/db.js';
 import { createAgentRouter } from './agent.routes.js';
 import { createAiRouter, type AiRouterOptions } from './ai.routes.js';
 import { createAuthRouter, type AuthRouterOptions } from './auth.routes.js';
+import {
+  createAnalyticsRouter,
+  createKnowledgeRouter,
+} from './insights.routes.js';
 import { createTicketRouter } from './ticket.routes.js';
 
 export interface ApiRouterOptions {
@@ -35,6 +39,8 @@ export function createApiRouter(options?: ApiRouterOptions): Router {
   router.use('/tickets', createTicketRouter());
   router.use('/agents', createAgentRouter());
   router.use('/ai', createAiRouter(options?.ai));
+  router.use('/analytics', createAnalyticsRouter());
+  router.use('/knowledge', createKnowledgeRouter());
 
   return router;
 }

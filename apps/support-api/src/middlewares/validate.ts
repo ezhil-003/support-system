@@ -2,83 +2,48 @@ import type { NextFunction, Request, Response } from 'express';
 import type { z } from 'zod';
 import { AppErrors } from '@support-system/result';
 
-export interface ValidationSchemas<
-  THeaders extends z.ZodType | undefined = undefined,
-  TParams extends z.ZodType | undefined = undefined,
-  TQuery extends z.ZodType | undefined = undefined,
-  TBody extends z.ZodType | undefined = undefined,
-> {
-  headers?: THeaders;
-  params?: TParams;
-  query?: TQuery;
-  body?: TBody;
+interface ValidationSchemas {
+  headers?: z.ZodType;
+  params?: z.ZodType;
+  query?: z.ZodType;
+  body?: z.ZodType;
 }
 
-interface ValidationIssue {
-  path: string;
-  message: string;
+const SOURCES = ['headers', 'params', 'query', 'body'] as const;
+
+/** Body issues are named by field alone, because forms map them to inputs. */
+function issuePath(
+  source: (typeof SOURCES)[number],
+  path: ReadonlyArray<PropertyKey>,
+): string {
+  const parts = path.map(String);
+  if (source !== 'body') parts.unshift(source);
+  return parts.join('.') || 'request';
 }
 
-function formatZodIssues(
-  issues: ReadonlyArray<z.core.$ZodIssue>,
-  prefix?: string,
-): ValidationIssue[] {
-  return issues.map((issue) => {
-    const rawPath = issue.path.map(String).join('.');
-    const path = prefix ? (rawPath ? `${prefix}.${rawPath}` : prefix) : rawPath;
-    return {
-      path: path || 'request',
-      message: issue.message,
-    };
-  });
-}
-
-export function validate<
-  THeaders extends z.ZodType | undefined = undefined,
-  TParams extends z.ZodType | undefined = undefined,
-  TQuery extends z.ZodType | undefined = undefined,
-  TBody extends z.ZodType | undefined = undefined,
->(schemas: ValidationSchemas<THeaders, TParams, TQuery, TBody>) {
+/**
+ * Checks each part of the request against its schema. Handlers read the parsed
+ * value back with `validated(req, schema)`.
+ */
+export function validate(schemas: ValidationSchemas) {
   return (req: Request, _res: Response, next: NextFunction): void => {
-    const issues: ValidationIssue[] = [];
-    const validated: NonNullable<Request['validated']> = {
-      ...req.validated,
-    };
+    const results = new Map(req.validated);
+    const issues: Array<{ path: string; message: string }> = [];
 
-    if (schemas.headers) {
-      const parsed = schemas.headers.safeParse(req.headers);
-      if (!parsed.success) {
-        issues.push(...formatZodIssues(parsed.error.issues, 'headers'));
+    for (const source of SOURCES) {
+      const schema = schemas[source];
+      if (!schema) continue;
+      const parsed = schema.safeParse(req[source]);
+      if (parsed.success) {
+        results.set(schema, parsed.data);
+        if (source === 'body') req.body = parsed.data;
       } else {
-        validated.headers = parsed.data;
-      }
-    }
-
-    if (schemas.params) {
-      const parsed = schemas.params.safeParse(req.params);
-      if (!parsed.success) {
-        issues.push(...formatZodIssues(parsed.error.issues, 'params'));
-      } else {
-        validated.params = parsed.data;
-      }
-    }
-
-    if (schemas.query) {
-      const parsed = schemas.query.safeParse(req.query);
-      if (!parsed.success) {
-        issues.push(...formatZodIssues(parsed.error.issues, 'query'));
-      } else {
-        validated.query = parsed.data;
-      }
-    }
-
-    if (schemas.body) {
-      const parsed = schemas.body.safeParse(req.body);
-      if (!parsed.success) {
-        issues.push(...formatZodIssues(parsed.error.issues));
-      } else {
-        validated.body = parsed.data;
-        req.body = parsed.data;
+        issues.push(
+          ...parsed.error.issues.map(({ path, message }) => ({
+            path: issuePath(source, path),
+            message,
+          })),
+        );
       }
     }
 
@@ -86,32 +51,21 @@ export function validate<
       next(AppErrors.validation('Validation failed', { issues }));
       return;
     }
-
-    req.validated = validated;
+    req.validated = results;
     next();
   };
 }
 
-export function getValidatedBody<T>(req: Request): T {
-  const validated = req.validated;
-  if (!validated || validated.body === undefined) {
-    throw AppErrors.internal('Validated body missing from request context');
+/**
+ * The value this route validated with this exact schema, typed by it. Asking
+ * for a schema the route never checked fails instead of trusting a type.
+ */
+export function validated<TSchema extends z.ZodType>(
+  req: Request,
+  schema: TSchema,
+): z.output<TSchema> {
+  if (!req.validated?.has(schema)) {
+    throw AppErrors.internal('Route handler read a schema it did not validate');
   }
-  return validated.body as T;
-}
-
-export function getValidatedParams<T>(req: Request): T {
-  const validated = req.validated;
-  if (!validated || validated.params === undefined) {
-    throw AppErrors.internal('Validated params missing from request context');
-  }
-  return validated.params as T;
-}
-
-export function getValidatedQuery<T>(req: Request): T {
-  const validated = req.validated;
-  if (!validated || validated.query === undefined) {
-    throw AppErrors.internal('Validated query missing from request context');
-  }
-  return validated.query as T;
+  return req.validated.get(schema) as z.output<TSchema>;
 }

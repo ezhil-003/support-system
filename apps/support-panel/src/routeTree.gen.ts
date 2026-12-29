@@ -16,6 +16,7 @@ import { Route as RegisterRouteImport } from './routes/register'
 import { Route as AuthedAgentRouteImport } from './routes/_authed/agent'
 import { Route as AuthedCustomerRouteImport } from './routes/_authed/customer'
 import { Route as AuthedAgentIndexRouteImport } from './routes/_authed/agent/index'
+import { Route as AuthedAgentInsightsRouteImport } from './routes/_authed/agent/insights'
 import { Route as AuthedCustomerIndexRouteImport } from './routes/_authed/customer/index'
 import { Route as AuthedAgentTicketsTicketIdRouteImport } from './routes/_authed/agent/tickets.$ticketId'
 import { Route as AuthedCustomerTicketsTicketIdRouteImport } from './routes/_authed/customer/tickets.$ticketId'
@@ -55,6 +56,11 @@ const AuthedAgentIndexRoute = AuthedAgentIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthedAgentRoute,
 } as any)
+const AuthedAgentInsightsRoute = AuthedAgentInsightsRouteImport.update({
+  id: '/insights',
+  path: '/insights',
+  getParentRoute: () => AuthedAgentRoute,
+} as any)
 const AuthedCustomerIndexRoute = AuthedCustomerIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -85,6 +91,7 @@ export interface FileRoutesByFullPath {
   '/register': typeof RegisterRoute
   '/agent': typeof AuthedAgentRouteWithChildren
   '/customer': typeof AuthedCustomerRouteWithChildren
+  '/agent/insights': typeof AuthedAgentInsightsRoute
   '/agent/': typeof AuthedAgentIndexRoute
   '/customer/': typeof AuthedCustomerIndexRoute
   '/agent/tickets/$ticketId': typeof AuthedAgentTicketsTicketIdRoute
@@ -95,6 +102,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/agent/insights': typeof AuthedAgentInsightsRoute
   '/agent': typeof AuthedAgentIndexRoute
   '/customer': typeof AuthedCustomerIndexRoute
   '/agent/tickets/$ticketId': typeof AuthedAgentTicketsTicketIdRoute
@@ -109,6 +117,7 @@ export interface FileRoutesById {
   '/register': typeof RegisterRoute
   '/_authed/agent': typeof AuthedAgentRouteWithChildren
   '/_authed/customer': typeof AuthedCustomerRouteWithChildren
+  '/_authed/agent/insights': typeof AuthedAgentInsightsRoute
   '/_authed/agent/': typeof AuthedAgentIndexRoute
   '/_authed/customer/': typeof AuthedCustomerIndexRoute
   '/_authed/agent/tickets/$ticketId': typeof AuthedAgentTicketsTicketIdRoute
@@ -123,6 +132,7 @@ export interface FileRouteTypes {
     | '/register'
     | '/agent'
     | '/customer'
+    | '/agent/insights'
     | '/agent/'
     | '/customer/'
     | '/agent/tickets/$ticketId'
@@ -133,6 +143,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/register'
+    | '/agent/insights'
     | '/agent'
     | '/customer'
     | '/agent/tickets/$ticketId'
@@ -146,6 +157,7 @@ export interface FileRouteTypes {
     | '/register'
     | '/_authed/agent'
     | '/_authed/customer'
+    | '/_authed/agent/insights'
     | '/_authed/agent/'
     | '/_authed/customer/'
     | '/_authed/agent/tickets/$ticketId'
@@ -211,6 +223,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAgentIndexRouteImport
       parentRoute: typeof AuthedAgentRoute
     }
+    '/_authed/agent/insights': {
+      id: '/_authed/agent/insights'
+      path: '/insights'
+      fullPath: '/agent/insights'
+      preLoaderRoute: typeof AuthedAgentInsightsRouteImport
+      parentRoute: typeof AuthedAgentRoute
+    }
     '/_authed/customer/': {
       id: '/_authed/customer/'
       path: '/'
@@ -243,11 +262,13 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthedAgentRouteChildren {
+  AuthedAgentInsightsRoute: typeof AuthedAgentInsightsRoute
   AuthedAgentIndexRoute: typeof AuthedAgentIndexRoute
   AuthedAgentTicketsTicketIdRoute: typeof AuthedAgentTicketsTicketIdRoute
 }
 
 const AuthedAgentRouteChildren: AuthedAgentRouteChildren = {
+  AuthedAgentInsightsRoute: AuthedAgentInsightsRoute,
   AuthedAgentIndexRoute: AuthedAgentIndexRoute,
   AuthedAgentTicketsTicketIdRoute: AuthedAgentTicketsTicketIdRoute,
 }

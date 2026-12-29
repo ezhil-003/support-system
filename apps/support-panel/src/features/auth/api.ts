@@ -18,11 +18,13 @@ export async function login(input: LoginRequest): Promise<LoginResponseData> {
 
 export async function register(
   input: RegisterRequest,
+  idempotencyKey: string,
 ): Promise<RegisterResponseData> {
   return (
     await api<RegisterResponseData>('/auth/register', {
       method: 'POST',
       body: input,
+      idempotencyKey,
     })
   ).data;
 }

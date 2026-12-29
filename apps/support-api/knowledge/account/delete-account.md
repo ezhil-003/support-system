@@ -9,7 +9,7 @@ generated: { by: claude-code/sonnet-5.5, at: 2026-12-28T00:00:00Z }
 
 # How to request deletion
 
-Create a support ticket in the **Account** category with the subject "Delete my account". We confirm your identity by email before anything is removed.
+PulseHook stops delivering your webhooks once the account is closed. Create a support ticket in the **Account** category with the subject "Delete my account". We confirm your identity by email before anything is removed.
 
 # What happens next
 

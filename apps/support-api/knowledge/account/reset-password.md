@@ -1,22 +1,25 @@
 ---
 type: Help Article
 title: How to reset your password
-description: Steps to reset a forgotten password from the sign-in page.
+description: What to do if you forgot your password or cannot sign in.
 tags: [password, reset, forgot, sign-in, locked-out]
 status: stable
-generated: { by: claude-code/sonnet-5.5, at: 2026-12-28T00:00:00Z }
+generated: { by: claude-code/sonnet-5.6, at: 2026-12-30T00:00:00Z }
 ---
 
-# Steps
+# What
 
-1. Open the sign-in page and choose **Forgot password**.
-2. Enter the email address of your account and submit.
-3. Open the email we send you and follow the link within 1 hour.
-4. Choose a new password. It must have at least 8 characters, including a letter and a number.
+There is no self-service password reset yet, so the support team resets it for you.
 
-# If it does not work
+# Why
 
-- Check your spam folder and make sure you used the same email address as your account.
-- The reset link expires after 1 hour. Request a new link if it has expired.
-- If you are signed in and only want to change your password, use your profile settings instead: [update your account details](/account/update-account-details.md).
-- Still stuck? [Contact support](/general/contact-support.md).
+We confirm who you are first, so nobody else can take over your account.
+
+# How
+
+- **Still signed in:** create a ticket in the **Account** category with the subject "Password reset".
+- **Cannot sign in:** email support@pulsehook.test from your account email address.
+- We verify your identity by email and then reset your password.
+- A new password must have at least 8 characters, including a letter and a number.
+
+Never write your password in a ticket or a chat.

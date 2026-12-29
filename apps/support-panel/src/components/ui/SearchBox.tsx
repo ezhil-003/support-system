@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { useDebouncedValue } from '@/lib/hooks';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { Icon } from './Icon';
 import { Input } from './Input';
+
+const PAUSE_MS = 300;
 
 /**
  * Debounced search. `value` is the committed (URL) value; typing stays local
@@ -19,16 +20,29 @@ export function SearchBox({
   placeholder?: string;
 }) {
   const [text, setText] = useState(value);
-  const debounced = useDebouncedValue(text, 300).trim();
+  const [lastValue, setLastValue] = useState(value);
+  const [committed, setCommitted] = useState(value);
 
-  // External change (Clear filters, back button) resets the box.
-  useEffect(() => setText(value), [value]);
+  // Clear filters or the back button changed the URL: follow it. Our own commit
+  // coming back is ignored, so it can't eat a space typed in the meantime.
+  if (value !== lastValue) {
+    setLastValue(value);
+    if (value !== committed) {
+      setCommitted(value);
+      setText(value);
+    }
+  }
+
+  const commit = useEffectEvent((next: string) => {
+    if (next === value) return;
+    setCommitted(next);
+    onCommit(next);
+  });
 
   useEffect(() => {
-    if (debounced !== value.trim()) onCommit(debounced);
-    // onCommit identity changes every render; only the debounced text matters.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [debounced]);
+    const timer = window.setTimeout(() => commit(text.trim()), PAUSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [text]);
 
   return (
     <div className="relative">

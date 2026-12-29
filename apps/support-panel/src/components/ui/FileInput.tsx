@@ -27,6 +27,10 @@ export function FileInput({
       setLocalError('Use a PNG, JPG, WebP, PDF or TXT file.');
       return;
     }
+    if (file.size === 0) {
+      setLocalError('That file is empty.');
+      return;
+    }
     if (file.size > ATTACHMENT_MAX_BYTES) {
       setLocalError('That file is over 5 MB.');
       return;

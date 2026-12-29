@@ -1,21 +1,24 @@
 ---
 type: Help Article
 title: How to update your account details
-description: Change your name, email address or password from your profile settings.
-tags: [account, profile, name, email, password, settings]
+description: How to change the name or email address on your account.
+tags: [account, profile, name, email, details]
 status: stable
-generated: { by: claude-code/sonnet-5.5, at: 2026-12-28T00:00:00Z }
+generated: { by: claude-code/sonnet-5.6, at: 2026-12-30T00:00:00Z }
 ---
 
-# Steps
+# What
 
-1. Sign in and open **Profile settings** from the user menu in the top right corner.
-2. Edit your full name, email address or password.
-3. Choose **Save changes**.
+The support team changes your name or email address for you.
 
-# Good to know
+# How
 
-- Changing your email address requires confirmation: we send a link to the new address, and the change only applies after you open it.
-- To change your password you need to enter your current password first. If you forgot it, see [how to reset your password](/account/reset-password.md).
-- Your role (customer or support agent) cannot be changed from the profile settings.
-- If you cannot change a detail yourself, [contact support](/general/contact-support.md).
+1. Sign in and create a ticket in the **Account** category.
+2. Say what should change and give the new value.
+3. We reply in the ticket when it is done.
+
+# Why email changes take one more step
+
+For a new email address, we send a confirmation link to it. The change applies only after you open that link.
+
+To change your password, see [how to reset your password](/account/reset-password.md).

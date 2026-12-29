@@ -1,8 +1,16 @@
 import type { AppError, Result } from '@support-system/result';
+import type { z } from 'zod';
 
 export interface AiUsage {
   inputTokens: number;
   outputTokens: number;
+}
+
+/** A lookup the model may call before it answers. Read-only by convention. */
+export interface AiTool {
+  description: string;
+  inputSchema: z.ZodType;
+  execute: (input: unknown) => Promise<unknown>;
 }
 
 export interface CompleteJsonRequest {
@@ -10,6 +18,9 @@ export interface CompleteJsonRequest {
   user: string;
   schemaName: string;
   jsonSchema: Record<string, unknown>;
+  tools?: Record<string, AiTool>;
+  /** Lookup rounds allowed before the answer is forced. */
+  maxToolSteps?: number;
   maxTokens: number;
   temperature?: number;
   timeoutMs: number;

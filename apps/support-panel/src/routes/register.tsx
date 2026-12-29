@@ -3,10 +3,14 @@ import { AuthLayout } from '@/features/auth/AuthLayout';
 import { RegisterForm } from '@/features/auth/RegisterForm';
 import { getCurrentUser } from '@/features/auth/queries';
 import { roleHome } from '@/lib/constants';
-import { pageTitle } from '@/lib/title';
+import { pageHead } from '@/lib/title';
 
 export const Route = createFileRoute('/register')({
-  head: () => ({ meta: [{ title: pageTitle('Create account') }] }),
+  head: () =>
+    pageHead(
+      'Create account',
+      'Create a customer account to raise support tickets and follow every reply.',
+    ),
   beforeLoad: async ({ context }) => {
     const user = await getCurrentUser(context.queryClient);
     if (user) throw redirect({ to: roleHome(user.role) });

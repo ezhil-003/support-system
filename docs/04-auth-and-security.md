@@ -71,7 +71,7 @@ Known limit: a stolen token stays valid until `exp`. Mitigations in place: short
 
 ### `validate({ body?, query?, params? })`
 
-Parses with Zod, replaces `req.body/query/params` with the parsed (typed, stripped) values, and on failure throws `AppErrors.validation('Validation failed', { issues })` where `issues = [{ path: 'email', message: '…' }]` (dot-joined path). Express 5: `req.query` is a getter — write the parsed result to `res.locals.query` (or a typed `req.validated`) instead of assigning to `req.query`. Pick one approach and use it everywhere.
+Parses with Zod and on failure throws `AppErrors.validation('Validation failed', { issues })` where `issues = [{ path: 'email', message: '…' }]` (dot-joined path). Handlers read the result with `validated(req, schema)`, which returns the value checked by **that exact schema**, typed from it, and throws if the route never validated with it. Raw `req.body`/`req.query` are not used in controllers.
 
 ### Rate limiters (`middlewares/rateLimiters.ts`)
 
@@ -126,8 +126,10 @@ Details in [`06-frontend-guide.md`](./06-frontend-guide.md) §5. Summary:
 Additional hardening (do these, they're cheap):
 
 - `helmet()` (present), `x-powered-by` disabled (present), CORS locked to `CLIENT_URL` (present).
-- Reduce `express.json({ limit })` from `10mb` to `100kb` — attachments go through multer, not JSON.
+- Reduce `express.json({ limit })` from `10mb` to `100kb` — attachments go directly to Vercel Blob (client token flow) or through the bounded in-memory multipart middleware, not JSON.
 - Uploads: allow-list MIME **and** extension, random stored names, size cap 5 MB, never serve from a static directory, download only through the authorized endpoint with `Content-Disposition: attachment`.
+- Idempotency records store an HMAC of the request, keyed with a server secret, never the body: a registration body holds a password.
+- The chatbot's ticket lookups are read-only and take the customer from the session. The model can't name another customer, and the queries behind them already leave out internal notes.
 - Search input: escape `%` and `_` before `ILIKE`; always parameterised queries (Drizzle) — no string-built SQL.
 - `JWT_SECRET`: ≥ 32 random chars; app refuses to boot otherwise. Generate with `openssl rand -base64 48`.
 - Seed script and demo credentials: development only; refuse in production.

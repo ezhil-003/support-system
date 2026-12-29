@@ -76,4 +76,35 @@ describe('@support-system/result', () => {
       },
     });
   });
+
+  it('never logs SQL or bound values from a database error', () => {
+    const pgError = Object.assign(
+      new Error('invalid input syntax: "leak@x.test"'),
+      {
+        code: '23514',
+        severity: 'ERROR',
+        constraint: 'name_ck',
+        table: 'users',
+      },
+    );
+    const queryError = Object.assign(
+      new Error('Failed query: insert ...\nparams: leak@x.test,$2a$12$hash'),
+      { query: 'insert ...', params: ['leak@x.test', '$2a$12$hash'] },
+    );
+    queryError.cause = pgError;
+
+    for (const cause of [queryError, pgError]) {
+      const payload = toLogPayload(
+        AppErrors.database('Insert failed', { cause }),
+      );
+      expect(payload.cause?.db).toEqual({
+        code: '23514',
+        constraint: 'name_ck',
+        table: 'users',
+      });
+      const logged = JSON.stringify([payload, toLogPayload(cause)]);
+      expect(logged).not.toContain('leak@x.test');
+      expect(logged).not.toContain('$2a$12$');
+    }
+  });
 });

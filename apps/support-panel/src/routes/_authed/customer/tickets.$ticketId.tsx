@@ -1,11 +1,11 @@
-import { Link, createFileRoute } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { Link, createFileRoute, notFound } from '@tanstack/react-router';
+import { useSuspenseQuery } from '@tanstack/react-query';
+import { uuidSchema } from '@support-system/contracts';
 import { Alert } from '@/components/ui/Alert';
 import { buttonClass } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Icon } from '@/components/ui/Icon';
-import { Skeleton } from '@/components/ui/Skeleton';
-import { EmptyState, ErrorState } from '@/components/ui/States';
+import { EmptyState } from '@/components/ui/States';
 import { useUser } from '@/features/auth/hooks';
 import { AttachmentList } from '@/features/tickets/components/AttachmentList';
 import {
@@ -16,15 +16,21 @@ import {
 import { Conversation } from '@/features/tickets/components/Conversation';
 import { CustomerTicketActions } from '@/features/tickets/components/CustomerTicketActions';
 import { FollowUpBox } from '@/features/tickets/components/FollowUpBox';
-import { ticketDetailQuery } from '@/features/tickets/queries';
-import { isNotFound } from '@/lib/api/errors';
+import { TicketSkeleton } from '@/features/tickets/components/TicketSkeleton';
+import { loadTicket, ticketDetailQuery } from '@/features/tickets/queries';
 import { formatDateTime, formatRelative, shortId } from '@/lib/format';
-import { pageTitle } from '@/lib/title';
+import { pageHead } from '@/lib/title';
 
 export const Route = createFileRoute('/_authed/customer/tickets/$ticketId')({
-  head: () => ({ meta: [{ title: pageTitle('Ticket') }] }),
+  // Not a ticket id at all: no need to ask the API.
+  beforeLoad: ({ params }) => {
+    if (!uuidSchema.safeParse(params.ticketId).success) throw notFound();
+  },
   loader: ({ context, params }) =>
-    context.queryClient.prefetchQuery(ticketDetailQuery(params.ticketId)),
+    loadTicket(context.queryClient, params.ticketId),
+  head: ({ loaderData }) => pageHead(loaderData?.subject ?? 'Ticket'),
+  pendingComponent: () => <TicketSkeleton />,
+  notFoundComponent: TicketNotFound,
   component: TicketPage,
 });
 
@@ -41,53 +47,27 @@ function BackLink() {
   );
 }
 
+function TicketNotFound() {
+  return (
+    <div className="space-y-4">
+      <BackLink />
+      <EmptyState
+        title="We couldn't find that ticket"
+        description="It may have been deleted, or it isn't yours."
+        action={
+          <Link to="/customer" search={{}} className={buttonClass('primary')}>
+            Go to my tickets
+          </Link>
+        }
+      />
+    </div>
+  );
+}
+
 function TicketPage() {
   const { ticketId } = Route.useParams();
   const user = useUser();
-  const query = useQuery(ticketDetailQuery(ticketId));
-
-  if (query.isPending) {
-    return (
-      <div className="space-y-4" role="status">
-        <span className="sr-only">Loading ticket</span>
-        <Skeleton className="h-8 w-1/2" />
-        <Skeleton className="h-5 w-1/3" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    );
-  }
-
-  if (query.isError) {
-    if (isNotFound(query.error)) {
-      return (
-        <div className="space-y-4">
-          <BackLink />
-          <EmptyState
-            title="We couldn't find that ticket"
-            description="It may have been deleted, or it isn't yours."
-            action={
-              <Link
-                to="/customer"
-                search={{}}
-                className={buttonClass('primary')}
-              >
-                Go to my tickets
-              </Link>
-            }
-          />
-        </div>
-      );
-    }
-    return (
-      <ErrorState
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        title="We couldn't load this ticket"
-      />
-    );
-  }
-
-  const ticket = query.data;
+  const { data: ticket } = useSuspenseQuery(ticketDetailQuery(ticketId));
 
   return (
     <div className="space-y-6">

@@ -2,8 +2,7 @@
 
 ## 1. Tooling
 
-- **Vitest 5** via the root `vitest.config.ts` (one _project_ per workspace: `result`, `logger`, `db`, `support-api`, `support-panel`). Run `pnpm test` (all) or `pnpm vitest run --project support-api`.
-- Add a `contracts` project to `vitest.config.ts` when you create `packages/contracts` (`root: './packages/contracts'`, `include: ['src/**/*.test.ts']`, `environment: 'node'`).
+- **Vitest 5** via the root `vitest.config.ts` (one _project_ per workspace: `env`, `contracts`, `result`, `logger`, `db`, `support-api`, `support-panel`). Run `pnpm test` (all) or `pnpm vitest run --project support-api`.
 - **Oxlint** (`pnpm lint`), **Oxfmt** (`pnpm format` / `format:check`). TypeScript strictness is enforced by `pnpm build` (`tsc`), so a green build = type-safe.
 - The panel's Vitest project runs in a **node** environment (no DOM). Component tests would need `jsdom` + Testing Library (optional).
 - No supertest installed: exercise the API with `startServer({ port: 0, registerProcessHandlers: false, exitOnShutdown: false })` (exported from `src/server.ts`) and the global `fetch`, or call `createApp()` and listen on port 0 yourself. Always `await shutdown('test')` in `afterAll`.
@@ -34,16 +33,20 @@
 
 **AI (BE-I1..I3, AI-A..D)**: with fake provider — valid function-call output, text-JSON fallback parse, invalid → retry → ok, invalid×2 → 502, provider 429 → 429 envelope, timeout → 502; customer-mode classification returns only 2 fields; draft excludes internal notes (assert prompt content); **chat: evidence not in the cited article → retry → fallback; unknown sourceIds dropped; empty bundle → provider never called**; AI failure during ticket creation → 201 and no analysis row. Knowledge loader/strategy/`kb:sync` tests: [`15-knowledge-okf.md`](./15-knowledge-okf.md) §11.
 
+**Races and transactions** (real PostgreSQL): the same `Idempotency-Key` sent twice at once creates one ticket and replays it; a failed write leaves no key behind; two agents updating from the same version → one `200`, one `409`; two workers never get the same AI job; an edit during a run gets its own run; an older analysis never replaces a newer one.
+
+**Prompts**: `prompts/docs.test.ts` compares [`08-ai-integration.md`](./08-ai-integration.md) with the prompts in the code.
+
 **Error handling**: matrix in [`10-error-handling.md`](./10-error-handling.md) §8.
 
-**Frontend (unit)**: `api()` envelope/ApiError/401 handling with mocked fetch; schema validation messages; `redirect` param sanitiser; label maps are exhaustive for every enum value (type-level `satisfies Record<…>`).
+**Frontend (unit)**: `api()` envelope/ApiError/401 handling with mocked fetch; when a retry keeps or changes its key; search params from a broken URL; optimistic patch; schema validation messages; `redirect` param sanitiser; label maps are exhaustive for every enum value (type-level `satisfies Record<…>`).
 
 ## 4. Test data & isolation
 
 - Separate DB (`support_system_test`), migrations applied once in a global setup; truncate `ticket_ai_analyses, ticket_attachments, messages, tickets, users, knowledge_base RESTART IDENTITY CASCADE` between tests (or wrap each test in unique data).
 - Factories (`test/factories.ts`): `createUser({ role })`, `createTicket({ customerId })`, `loginAs(user) → token` (sign with the test `JWT_SECRET`; use `BCRYPT_ROUNDS=4` so hashing is fast).
 - Environment for tests: set `NODE_ENV=test`, `JWT_SECRET` (≥32 chars), `AI_ENABLED=false` or inject the fake provider; never call the real AI API in tests; never require network.
-- Upload tests write to a temp dir (`UPLOAD_DIR` per test run) and clean it.
+- Upload tests inject `InMemoryBlobStorage` (no disk writes, no live Vercel Blob network calls) and verify both direct client-upload token + JSON creation and in-memory multipart upload + deletion cleanup.
 
 ## 5. Manual QA script (before screenshots / submission)
 
