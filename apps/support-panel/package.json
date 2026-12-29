@@ -1,0 +1,76 @@
+{
+  "name": "support-panel",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "vite dev --port 3000",
+    "generate-routes": "tsr generate",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource/space-mono": "^6.0.1",
+    "@support-system/contracts": "workspace:*",
+    "@t3-oss/env-core": "catalog:",
+    "@tailwindcss/vite": "^4.1.18",
+    "@tanstack/react-devtools": "0.10.17",
+    "@tanstack/react-form": "^1.33.6",
+    "@tanstack/react-query": "5.109.0",
+    "@tanstack/react-query-devtools": "5.109.0",
+    "@tanstack/react-router": "1.172.1",
+    "@tanstack/react-router-devtools": "1.167.7",
+    "@tanstack/react-store": "^0.11.4",
+    "@tanstack/react-table": "^9.3.8",
+    "@tanstack/redact": "^0.5.1",
+    "@tanstack/router-core": "1.173.1",
+    "ky": "^2.3.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tailwindcss": "^4.1.18",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@rolldown/plugin-babel": "^0.2.3",
+    "@tanstack/devtools-vite": "0.8.8",
+    "@tanstack/intent": "0.5.7",
+    "@tanstack/router-cli": "^1.132.0",
+    "@tanstack/router-plugin": "1.170.3",
+    "@types/node": "catalog:",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.1",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "typescript": "catalog:",
+    "vite": "^8.0.0"
+  },
+  "intent": {
+    "skills": [
+      "@rolldown/plugin-babel",
+      "@t3-oss/env-core",
+      "@tailwindcss/vite",
+      "@tanstack/devtools-vite",
+      "@tanstack/react-devtools",
+      "@tanstack/react-query",
+      "@tanstack/react-query-devtools",
+      "@tanstack/react-router",
+      "@tanstack/react-router-devtools",
+      "@tanstack/router-cli",
+      "@tanstack/router-core",
+      "@tanstack/router-plugin",
+      "@types/node",
+      "@types/react",
+      "@types/react-dom",
+      "@vitejs/plugin-react",
+      "babel-plugin-react-compiler",
+      "react",
+      "react-dom",
+      "tailwindcss",
+      "typescript",
+      "vite",
+      "zod"
+    ]
+  }
+}

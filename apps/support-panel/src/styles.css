@@ -1,0 +1,261 @@
+@import 'tailwindcss';
+@import '@fontsource/space-mono/400.css';
+@import '@fontsource/space-mono/700.css';
+
+/*
+ * Support Portal theme: "paper and ink".
+ * Source: the owner's dashboard reference (warm paper desk, white sheets,
+ * 2px ink frames, hard offset shadows, one mustard accent, monospace type).
+ * Every token below is sampled from that reference, except where noted as
+ * darkened for WCAG AA contrast. Why each choice exists is one line above it.
+ * Spec and class recipes: docs/07-ui-design.md.
+ */
+
+/*
+ * `static` keeps every token available as a CSS variable, so SVG charts can
+ * use var(--color-ink) directly instead of duplicating hex values.
+ */
+@theme static {
+  /* One palette only. Removing Tailwind's defaults stops slate/indigo drift. */
+  --color-*: initial;
+  --color-white: #ffffff;
+
+  /* Surfaces: paper is the desk, sheet is the page laid on it. */
+  --color-paper: #e3ddd8;
+  --color-paper-deep: #d2cbc4;
+  --color-sheet: #ffffff;
+  --color-sheet-muted: #f6f4f1;
+
+  /* Ink: near-black with a warm cast. No pure #000. */
+  --color-ink: #131009;
+  --color-ink-soft: #4a463f; /* secondary text, 6.9:1 on paper */
+  --color-ink-faint: #6b665d; /* placeholders and meta, 5.2:1 on muted sheet */
+
+  /* Lines: hairlines for structure, strong for input borders (3:1 UI minimum). */
+  --color-line: #e5e2de;
+  --color-line-strong: #8a847a;
+  --color-grid: #d3cec8; /* dashed chart gridlines only */
+
+  /* The single accent: mustard. Fills and highlights, never text on white. */
+  --color-accent: #dec870;
+  --color-accent-hover: #d4b94f;
+  --color-accent-soft: #f1e9c5; /* the highlighted card in the reference */
+  --color-accent-ink: #6b5a0c; /* text-safe gold (reference gold fails contrast) */
+
+  /* Data pastels. Used only for status, avatars and charts, never as decoration. */
+  --color-sky: #d5eefa;
+  --color-sky-line: #7fb8d6;
+  --color-sky-ink: #14506e;
+  --color-lilac: #e4e0f5;
+  --color-lilac-line: #a9a0dc;
+  --color-lilac-ink: #3f3585;
+  --color-mint: #d3efcd;
+  --color-mint-line: #8fcf86;
+  --color-mint-ink: #1f6a3a;
+  --color-rose: #fde3e4;
+  --color-rose-line: #e48b92;
+
+  /* Feedback */
+  --color-success: #2c7a47;
+  --color-success-bar: #9ddd93; /* completed progress fill */
+  --color-danger: #b8323d;
+  --color-danger-ink: #a3212c;
+
+  /* Avatar fills (initials avatars, per the reference's pastel discs). */
+  --color-avatar-lilac: #d5d0ed;
+  --color-avatar-mint: #bbe5b2;
+  --color-avatar-rose: #fecdd0;
+  --color-avatar-gold: #e5d999;
+
+  /*
+   * Ticket status = hue. Each status has fill, text and edge, and the badge
+   * always carries a text label, so colour is never the only signal.
+   */
+  --color-status-new: var(--color-sky);
+  --color-status-new-ink: var(--color-sky-ink);
+  --color-status-new-line: var(--color-sky-line);
+  --color-status-open: var(--color-lilac);
+  --color-status-open-ink: var(--color-lilac-ink);
+  --color-status-open-line: var(--color-lilac-line);
+  --color-status-in-progress: var(--color-accent-soft);
+  --color-status-in-progress-ink: var(--color-accent-ink);
+  --color-status-in-progress-line: var(--color-accent);
+  --color-status-resolved: var(--color-mint);
+  --color-status-resolved-ink: var(--color-mint-ink);
+  --color-status-resolved-line: var(--color-mint-line);
+
+  /*
+   * Ticket priority = intensity: quiet grey, outlined, solid ink, then red.
+   * Keeps it visually distinct from the status hues shown beside it.
+   */
+  --color-priority-low: #f3f1ee;
+  --color-priority-low-ink: var(--color-ink-soft);
+  --color-priority-low-line: #d8d4ce;
+  --color-priority-medium: var(--color-sheet);
+  --color-priority-medium-ink: var(--color-ink);
+  --color-priority-medium-line: var(--color-ink);
+  --color-priority-high: var(--color-ink);
+  --color-priority-high-ink: var(--color-white);
+  --color-priority-high-line: var(--color-ink);
+  --color-priority-urgent: var(--color-rose);
+  --color-priority-urgent-ink: var(--color-danger-ink);
+  --color-priority-urgent-line: var(--color-rose-line);
+
+  /*
+   * Type: the reference is monospace throughout, which suits ticket ids and
+   * counts. Long-form reading (ticket bodies, chat answers) opts into
+   * `font-prose` because mono is tiring over paragraphs.
+   */
+  --font-sans:
+    'Space Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-mono: var(--font-sans);
+  --font-prose:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  /* Shape lock: boxes are square, only avatars, dots and icon buttons are round. */
+  --radius-*: initial;
+  --radius-none: 0px;
+  --radius-full: 9999px;
+
+  /*
+   * Elevation lock: a hard ink offset marks something raised, selected or
+   * interactive. Soft blurred shadows are removed on purpose.
+   */
+  --shadow-*: initial;
+  --shadow-none: 0 0 #0000;
+  --shadow-hard-sm: 2px 2px 0 0 var(--color-ink);
+  --shadow-hard: 4px 4px 0 0 var(--color-ink);
+  --shadow-hard-lg: 8px 8px 0 0 var(--color-ink);
+
+  --ease-snap: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@layer base {
+  :root {
+    /* Light only for now (docs/07: dark mode is a stretch goal). */
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    min-height: 100%;
+  }
+
+  html {
+    background-color: var(--color-paper);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* dvh, not vh: mobile browser chrome must not cause a layout jump. */
+  #app {
+    min-height: 100dvh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background-color: var(--color-accent);
+    color: var(--color-ink);
+  }
+
+  ::placeholder {
+    color: var(--color-ink-faint);
+    opacity: 1;
+  }
+
+  /* Visible on paper, sheet and mustard alike (14:1, 19:1, 11:1). */
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+
+  /* Tailwind's reset removes the pointer, so restore it once, here. */
+  :where(
+    a[href],
+    button:not(:disabled),
+    summary,
+    select:not(:disabled),
+    label[for],
+    [role='button']:not([aria-disabled='true']),
+    [role='tab'],
+    [role='switch'],
+    input:is([type='checkbox'], [type='radio'], [type='file']):not(:disabled)
+  ) {
+    cursor: pointer;
+  }
+
+  :where(:disabled, [aria-disabled='true']) {
+    cursor: not-allowed;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Chart bars: pale blue with white diagonal hatching, from the reference. */
+@utility hatch-sky {
+  background-color: var(--color-sky);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 3px,
+    rgb(255 255 255 / 0.75) 3px 5px
+  );
+}
+
+/*
+ * Physical press for hard-shadow controls: lifts on hover, sinks on click.
+ * Pair with `shadow-hard-sm`. The lift is the only motion in the theme.
+ */
+@utility press {
+  transition:
+    transform 120ms var(--ease-snap),
+    box-shadow 120ms var(--ease-snap);
+
+  &:hover:not(:disabled, [aria-disabled='true']) {
+    transform: translate(-1px, -1px);
+    box-shadow: var(--shadow-hard);
+  }
+
+  &:active:not(:disabled, [aria-disabled='true']) {
+    transform: translate(2px, 2px);
+    box-shadow: var(--shadow-none);
+  }
+}
+
+/* Inline text link: ink text, mustard underline, mustard wash on hover. */
+@utility link {
+  color: var(--color-ink);
+  text-decoration-line: underline;
+  text-decoration-color: var(--color-accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+
+  &:hover {
+    background-color: var(--color-accent-soft);
+  }
+}
