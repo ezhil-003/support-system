@@ -172,6 +172,14 @@ These runs predate the PulseHook articles (D-47). At that size retrieval costs m
 
 Grounding validation (cited ids ⊆ context or read by a tool, verbatim evidence) applies to every strategy.
 
+Rerun on 2026-12-30 with the PulseHook articles (11 active), 40 golden questions (8 unanswerable) and embeddings working. These are the figures on the landing page:
+
+| Run     | Answered and cited right | Unanswerable refused | Input + output tokens per question | Median | p95    |
+| ------- | ------------------------ | -------------------- | ---------------------------------- | ------ | ------ |
+| `full`  | 100 %                    | 100 %                | 3,543 + 132                        | 1.7 s  | 4.3 s  |
+| `rag`   | 100 %                    | 88 %                 | 4,141 + 168                        | 2.9 s  | 7.4 s  |
+| `index` | 100 %                    | 88 %                 | 4,565 + 196                        | 3.5 s  | 10.3 s |
+
 ## 6. Prompt rendering of knowledge
 
 ```

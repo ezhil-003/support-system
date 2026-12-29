@@ -8,7 +8,21 @@ import {
   StatusBadge,
 } from '@/features/tickets/components/Badges';
 import { APP_NAME } from '@/lib/title';
-import { AI_LIMITS, DECISIONS, JOURNEY } from './content';
+import {
+  AI_LIMITS,
+  DECISIONS,
+  DEMO_ACCOUNTS,
+  DEMO_PASSWORD,
+  EVAL,
+  JOURNEY,
+  MODEL_REASONS,
+  OKF_BENEFITS,
+  PIPELINES,
+  PRICES,
+  PRICES_DATE,
+  STACK,
+  TOKEN_SAVERS,
+} from './content';
 
 const WRAP = 'mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8';
 const NAV_LINK =
@@ -26,9 +40,14 @@ export function LandingPage() {
       <Header />
       <main id="main">
         <Hero />
+        <Demo />
+        <Results />
+        <Knowledge />
+        <Model />
         <Journey />
         <Decisions />
         <Limits />
+        <Stack />
       </main>
       <Footer />
     </>
@@ -43,6 +62,15 @@ function Header() {
       >
         <p className="text-base font-bold tracking-tight">{APP_NAME}</p>
         <nav aria-label="Main" className="-mx-1.5 flex flex-wrap sm:mx-0">
+          <a href="#demo" className={NAV_LINK}>
+            Try the demo
+          </a>
+          <a href="#results" className={NAV_LINK}>
+            Results
+          </a>
+          <a href="#stack" className={NAV_LINK}>
+            Tech stack
+          </a>
           <a href="#journey" className={NAV_LINK}>
             How it works
           </a>
@@ -142,6 +170,288 @@ function Bubble({
       </p>
       <p className="mt-1 font-prose text-sm">{children}</p>
     </li>
+  );
+}
+
+function Demo() {
+  return (
+    <section
+      id="demo"
+      aria-labelledby="demo-title"
+      className={`${WRAP} scroll-mt-4 pb-14 lg:pb-20`}
+    >
+      <h2 id="demo-title" className="text-2xl font-bold sm:text-3xl">
+        Try the demo
+      </h2>
+      <p className="mt-2 max-w-xl font-prose text-ink-soft">
+        <Link to="/login" className="link font-bold">
+          Sign in
+        </Link>{' '}
+        with any of these. The password for all four is{' '}
+        <code className="font-bold text-ink">{DEMO_PASSWORD}</code>. The data is
+        made up and shared with other visitors.
+      </p>
+      <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {DEMO_ACCOUNTS.map(({ role, name, email }) => (
+          <li key={email} className="border-2 border-ink bg-sheet p-4">
+            <p className="text-xs text-ink-soft">{role}</p>
+            <p className="font-bold">{name}</p>
+            <p className="mt-2 font-prose text-sm break-all">{email}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const TH = 'border-b-2 border-ink px-3 py-2 text-left font-bold';
+const TD = 'border-b border-line-strong px-3 py-3';
+
+/** Dollars for 1,000 questions of this size at a model's list price. */
+function costPerThousand(
+  tokens: { inputTokens: number; outputTokens: number },
+  price: { input: number; output: number },
+) {
+  const dollars =
+    (tokens.inputTokens * price.input + tokens.outputTokens * price.output) /
+    1000;
+  return `$${dollars.toFixed(2)}`;
+}
+
+function Section({
+  id,
+  title,
+  intro,
+  children,
+}: {
+  id: string;
+  title: string;
+  intro: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      id={id}
+      aria-labelledby={`${id}-title`}
+      className={`${WRAP} scroll-mt-4 pb-14 lg:pb-20`}
+    >
+      <h2 id={`${id}-title`} className="text-2xl font-bold sm:text-3xl">
+        {title}
+      </h2>
+      <p className="mt-2 max-w-2xl font-prose text-ink-soft">{intro}</p>
+      {children}
+    </section>
+  );
+}
+
+/** Focusable so a keyboard user can scroll a wide table on a phone. */
+function Table({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div
+      role="region"
+      aria-label={label}
+      tabIndex={0}
+      className="mt-8 overflow-x-auto border-2 border-ink bg-sheet shadow-hard"
+    >
+      <table className="w-full min-w-xl border-collapse text-sm">
+        <caption className="sr-only">{label}</caption>
+        {children}
+      </table>
+    </div>
+  );
+}
+
+function Results() {
+  const [ours, search, index] = PIPELINES;
+  const fewerThan = (p: (typeof PIPELINES)[number]) =>
+    Math.round(
+      (1 -
+        (ours.inputTokens + ours.outputTokens) /
+          (p.inputTokens + p.outputTokens)) *
+        100,
+    );
+  return (
+    <Section
+      id="results"
+      title="Measured against other pipelines"
+      intro={`Three ways of giving the same model the same help library, run on ${EVAL.questions} questions, ${EVAL.unanswerable} of which the library cannot answer. Measured on ${EVAL.date}.`}
+    >
+      <p className="mt-6 max-w-2xl border-2 border-ink bg-accent-soft p-4 font-prose shadow-hard">
+        Sending the whole library used{' '}
+        <strong>{fewerThan(search)}% fewer tokens than search</strong> and{' '}
+        <strong>{fewerThan(index)}% fewer than the two-call index</strong>, with
+        the fastest replies and no wrong answers in this run.
+      </p>
+      <Table label="Results by pipeline">
+        <thead>
+          <tr>
+            <th scope="col" className={TH}>
+              Pipeline
+            </th>
+            <th scope="col" className={TH}>
+              Right article cited
+            </th>
+            <th scope="col" className={TH}>
+              Unanswerable refused
+            </th>
+            <th scope="col" className={TH}>
+              Tokens per question
+            </th>
+            <th scope="col" className={TH}>
+              Typical / slow reply
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {PIPELINES.map((p) => (
+            <tr key={p.name} className={p === ours ? 'bg-accent-soft' : ''}>
+              <th scope="row" className={`${TD} text-left`}>
+                {p.name}
+                <span className="block font-prose font-normal text-ink-soft">
+                  {p.how}
+                </span>
+              </th>
+              <td className={TD}>{p.cited}</td>
+              <td className={TD}>{p.refused}</td>
+              <td className={TD}>
+                {(p.inputTokens + p.outputTokens).toLocaleString('en-US')}
+              </td>
+              <td className={TD}>
+                {p.median} / {p.slow}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <p className="mt-4 max-w-2xl font-prose text-sm text-ink-soft">
+        One run each on {EVAL.articles} short articles, so a difference of one
+        or two questions is noise. Sending the whole library costs more as it
+        grows, and the system switches to search when it no longer fits.
+      </p>
+
+      <h3 className="mt-12 text-lg font-bold">
+        What 1,000 questions would cost
+      </h3>
+      <p className="mt-2 max-w-2xl font-prose text-ink-soft">
+        The measured token counts at each model’s list price on {PRICES_DATE}.
+        Other models would count tokens a little differently, and we have not
+        measured their accuracy.
+      </p>
+      <Table label="Cost of 1,000 questions by model and pipeline">
+        <thead>
+          <tr>
+            <th scope="col" className={TH}>
+              Model
+            </th>
+            <th scope="col" className={TH}>
+              Price per million tokens, in / out
+            </th>
+            {PIPELINES.map((p) => (
+              <th key={p.name} scope="col" className={TH}>
+                {p.name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {PRICES.map((price) => (
+            <tr
+              key={price.model}
+              className={price.ours ? 'bg-accent-soft' : ''}
+            >
+              <th scope="row" className={`${TD} text-left`}>
+                {price.model}
+                {price.ours ? ' (ours)' : ''}
+              </th>
+              <td className={TD}>
+                ${price.input} / ${price.output}
+              </td>
+              {PIPELINES.map((p) => (
+                <td key={p.name} className={TD}>
+                  {costPerThousand(p, price)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </Section>
+  );
+}
+
+function Cards({
+  items,
+}: {
+  items: readonly { title: string; text: string }[];
+}) {
+  return (
+    <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {items.map(({ title, text }) => (
+        <li key={title} className="border-2 border-ink bg-sheet p-4">
+          <h3 className="text-base font-bold">{title}</h3>
+          <p className="mt-2 font-prose text-sm text-ink-soft">{text}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Knowledge() {
+  return (
+    <Section
+      id="knowledge"
+      title="Why the articles are an OKF bundle"
+      intro="OKF, the Open Knowledge Format, is a folder of Markdown files with a small header on each. Here is what that bought us."
+    >
+      <Cards items={OKF_BENEFITS} />
+      <h3 className="mt-12 text-lg font-bold">Where tokens are saved</h3>
+      <dl className="mt-4 border-t-2 border-ink">
+        {TOKEN_SAVERS.map(({ step, saving }) => (
+          <div
+            key={step}
+            className="grid gap-x-10 gap-y-1 border-b border-line-strong py-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+          >
+            <dt className="font-bold">{step}</dt>
+            <dd className="font-prose text-ink-soft">{saving}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  );
+}
+
+function Model() {
+  return (
+    <Section
+      id="model"
+      title="Why Nemotron 3.5 Lightning"
+      intro="The work here is narrow: sort a ticket, draft a reply, answer from an article. A large model is not needed for it."
+    >
+      <Cards items={MODEL_REASONS} />
+    </Section>
+  );
+}
+
+function Stack() {
+  return (
+    <Section
+      id="stack"
+      title="Tech stack"
+      intro="One TypeScript codebase, with types shared between the server and the screens."
+    >
+      <dl className="mt-8 border-t-2 border-ink">
+        {STACK.map(({ area, tools, why }) => (
+          <div
+            key={area}
+            className="grid gap-x-10 gap-y-1 border-b border-line-strong py-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,2fr)]"
+          >
+            <dt className="font-bold">{area}</dt>
+            <dd className="font-prose">{tools}</dd>
+            <dd className="font-prose text-ink-soft">{why}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
   );
 }
 

@@ -54,7 +54,7 @@ Backend and frontend can run in parallel (contract: [`03-api-reference.md`](./03
 - [x] **5.4** README: setup, env, DB init, seed, run, demo accounts, folder structure, tech list, AI summary (§11 of the AI doc), **AI-assistant disclosure**, screenshots, deploy URL, API doc link.
 - [x] **5.5** Postman collection → `docs/postman/…` (generate from the API reference; env vars `baseUrl`, `customerToken`, `agentToken`; login requests with test scripts that store tokens).
 - [x] **5.6** Screenshots → `docs/screenshots/` (list in [`07-ui-design.md`](./07-ui-design.md) §9).
-- [ ] **5.7** Optional: deploy (API + DB + static panel), put URL in README. Verify CORS (`CLIENT_URL`), `NODE_ENV=production`, migrations run.
+- [x] **5.7** Optional: deploy (API + DB + static panel), put URL in README. Verify CORS (`CLIENT_URL`), `NODE_ENV=production`, migrations run. (Attachments still need `BLOB_READ_WRITE_TOKEN` on the API project.)
 - [ ] **5.8** Final: fresh clone test — `pnpm install`, follow README literally on a clean DB; confirm a stranger could run it.
 
 ## Phase 6 — Stretch (only if Phases 0–5 are complete; ordered by value ÷ effort)

@@ -17,27 +17,21 @@ docker run --name support-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=suppor
   -p 5432:5432 -d postgres:17
 #   (or use the docker-compose.yml described in §6)
 
-# 2) Backend env
-cp apps/support-api/.env.example apps/support-api/.env
-#   edit: DATABASE_URL, JWT_SECRET, MODEL_API_KEY
+# 2) One env file at the repository root, shared by both apps
+cp .env.example .env
+#   edit: DB_URL, JWT_SECRET, MODEL_API_KEY
 
-# 3) Frontend env
-cp apps/support-panel/.env.example apps/support-panel/.env
-
-# 4) Build shared packages (apps consume packages/*/dist)
+# Build shared packages (apps consume packages/*/dist)
 pnpm build:packages
 
-# 5) Create tables
-export DATABASE_URL=postgresql://postgres:postgres@localhost:5432/support_system
+# 3) Create tables, demo data and the search index
 pnpm db:migrate
 pnpm db:seed          # demo agents, customers, sample tickets (dev only)
-pnpm kb:lint && pnpm kb:sync   # validate the OKF knowledge bundle and project it into knowledge_base
+pnpm kb:lint && pnpm kb:sync && pnpm kb:index
 
 # 6) Run
 pnpm dev              # API http://localhost:4000 , panel http://localhost:3000
 ```
-
-Why step 5 needs `export`: `drizzle-kit` reads `process.env.DATABASE_URL` and does not load `.env` files. (Improvement task: make `packages/db` load it — see [`13-implementation-plan.md`](./13-implementation-plan.md) Phase 0.)
 
 Health check: `curl localhost:4000/api/health` → `{"status":"OK","database":{"status":"connected",…}}`.
 
@@ -88,9 +82,9 @@ All server/CLI workspaces (`support-api`, `@support-system/db`) load the single 
 | `BLOB_ACCESS`                                   |                                      | `private`                      | `private` \| `public` — must match the Vercel Blob store access mode                         |
 | `MAX_UPLOAD_BYTES`                              |                                      | `5242880`                      | 5 MB                                                                                         |
 
-The checked-in `.env.example` currently lists only the scaffold variables; **extend it** with the rows above (placeholders only, never real secrets) when you add them to `environment.ts` — keep the two in sync.
+Keep `.env.example` in step with `packages/env` (placeholders only, never real secrets).
 
-### 3.2 Frontend — `apps/support-panel/.env`
+### 3.2 Frontend (the `VITE_*` lines of the root `.env`)
 
 | Variable         | Default                 | Notes                                                                      |
 | ---------------- | ----------------------- | -------------------------------------------------------------------------- |
@@ -124,10 +118,10 @@ Integration tests need a real Postgres (don't mock the DB for authorization test
 
 ```bash
 createdb support_system_test   # or via docker exec
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/support_system_test pnpm db:migrate
+DB_URL=postgresql://postgres:postgres@localhost:5432/support_system_test pnpm db:migrate
 ```
 
-Tests read `TEST_DATABASE_URL` (fallback: skip DB suites with a clear message). Each suite truncates tables in `beforeEach` or uses unique emails. Details: [`12-testing-and-quality.md`](./12-testing-and-quality.md).
+Tests read `TEST_DB_URL` (fallback: skip DB suites with a clear message). Each suite truncates tables in `beforeEach` or uses unique emails. Details: [`12-testing-and-quality.md`](./12-testing-and-quality.md).
 
 ## 6. Docker
 
@@ -153,10 +147,10 @@ pnpm --filter support-api start  # node --enable-source-maps dist/server.js
 # panel: apps/support-panel/dist/ is a static site (host anywhere; configure SPA fallback)
 ```
 
-- Set `NODE_ENV=production`, `CLIENT_URL=<panel origin>`, strong `JWT_SECRET`, real `DATABASE_URL`; run `pnpm db:migrate` as a release step (never `db:push`).
+- Set `NODE_ENV=production`, `CLIENT_URL=<panel origin>`, strong `JWT_SECRET`, real `DB_URL`; run `pnpm db:migrate` as a release step (never `db:push`).
 - `trust proxy` is enabled (1 hop) in production so rate limits see the client IP behind a proxy.
 - Panel and API on different origins → CORS already allows `CLIENT_URL` (Bearer token, so no cookie/SameSite issues).
-- Seed script must not be run against production (it refuses).
+- The seed refuses `NODE_ENV=production`. The demo deployment was seeded once by hand (D-48): `DB_URL=<hosted url> NODE_ENV=development pnpm db:seed`, then `pnpm kb:index` with the same `DB_URL`. CI runs only `db:migrate` and `kb:sync`.
 - Hosting suggestions (free tiers): API on Vercel Functions / Render / Railway / Fly, Postgres on Neon / Supabase / Railway, panel on Vercel / Netlify / Cloudflare Pages. Attachments use Vercel Blob (`BLOB_READ_WRITE_TOKEN`).
 
 ### 7.1 CI/CD with GitHub Actions + Vercel (two projects)
@@ -179,6 +173,8 @@ Ensure **"Include source files outside of the Root Directory in the Build Step"*
 
 - `apps/support-api/api/index.mjs` re-exports the compiled serverless handler (`dist/vercel.js`), which lazily connects PostgreSQL and loads the OKF bundle once per cold start; `apps/support-api/vercel.json` bundles `knowledge/**` via `includeFiles`, sets `maxDuration: 60`, and rewrites `/(.*)` → `/api/index`.
 - `apps/support-panel/vercel.json` outputs `dist`, adds immutable cache headers for `/assets/*` plus security headers, and rewrites `/(.*)` → `/index.html` for TanStack Router SPA navigation.
+
+A variable added or changed in Vercel reaches only **new** deployments. Redeploy after editing one, or the API answers `500` (`FUNCTION_INVOCATION_FAILED`, "Invalid environment variables" in the runtime log).
 
 #### Required GitHub Actions secrets (`Settings → Secrets and variables → Actions`)
 
@@ -204,7 +200,7 @@ Configure runtime/build env vars directly in each Vercel project (Production and
 | API change in a `packages/*` module not visible          | forgot `pnpm build:packages`                                                                                                 |
 | `DB_URL`-related boot failure                            | variable missing/invalid in the root `.env`                                                                                  |
 | Migration fails on `CREATE EXTENSION vector`             | install pgvector, or have a superuser create the extension                                                                   |
-| `drizzle-kit` "url is required"/connects to empty string | `DATABASE_URL` not exported in that shell                                                                                    |
+| `drizzle-kit` "url is required"/connects to empty string | `DB_URL` not exported in that shell                                                                                          |
 | Browser "CORS error"                                     | panel isn't on `CLIENT_URL` origin/port (`http://localhost:3000`)                                                            |
 | `429` while developing                                   | global limiter; raise `max` in dev or restart the process                                                                    |
 | `pnpm install` refuses a very new package                | `minimumReleaseAge` policy — choose an older version, don't disable it                                                       |
