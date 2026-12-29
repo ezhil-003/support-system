@@ -14,21 +14,18 @@ Source of truth for the requirements: the assessment PDF, transcribed and traced
 
 **Deadline: 29-12-2026, 6:00 PM.** Mandatory features must be fully working before any stretch feature is started. See [`docs/13-implementation-plan.md`](./docs/13-implementation-plan.md).
 
-## 2. Current state (as of 2026-12-28)
+## 2. Current state (as of 2026-12-30)
 
-Only the **scaffold** exists. No product features are implemented yet.
+The mandatory features are implemented. Check the code and [`13-implementation-plan.md`](./docs/13-implementation-plan.md) before assuming something is missing.
 
-| Area                          | Exists today                                                                                                                                                                                                       | To build                                                                                                                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/support-api`            | Express 5 app, helmet/cors/compression/rate-limit, wide-event logging, error + 404 handlers, graceful shutdown, env validation (t3-env), `/api/v1/health`, placeholder `/users` route returning **hardcoded data** | Auth, tickets, messages, AI, agents, stats, uploads. Replace `/api/v1` with `/api`. Delete the placeholder `users` route/controller/service/model and `utils/ApiError.ts` |
-| `apps/support-panel`          | Vite + React 19 + TanStack Router (file-based) + TanStack Query + Tailwind v4 + React Compiler. One placeholder home route                                                                                         | Everything: auth pages, customer pages, agent pages, chatbot, UI kit                                                                                                      |
-| `packages/result`             | `AppError` classes (`better-result` tagged errors), `AppErrors` factory, HTTP/log serializers                                                                                                                      | Add `RateLimitedError` (see [`10-error-handling.md`](./docs/10-error-handling.md))                                                                                        |
-| `packages/logger`             | Pino + OTel + wide events + redaction + Express middleware                                                                                                                                                         | Use it; no changes expected                                                                                                                                               |
-| `packages/db`                 | Drizzle + `pg` pool, `query()`/`tx()` returning `Result`, **placeholder `users` table**                                                                                                                            | Real schema, first migration, seed script                                                                                                                                 |
-| `packages/contracts`          | — (does not exist)                                                                                                                                                                                                 | New: shared Zod schemas + enums used by API and panel                                                                                                                     |
-| `apps/support-api/knowledge/` | Starter **OKF v0.2 bundle** (root `index.md` + 8 help articles, fictional demo policies)                                                                                                                           | Loader, `kb:lint`, `kb:sync`, context strategies ([`15-knowledge-okf.md`](./docs/15-knowledge-okf.md))                                                                    |
-| AI model                      | —                                                                                                                                                                                                                  | **Gemma 4 26B A4B** (`gemma-4-26b-a4b-it`) via the **Gemini API**, behind an `AiProvider` interface ([`08-ai-integration.md`](./docs/08-ai-integration.md))               |
-| Git                           | **Not a git repo yet**                                                                                                                                                                                             | Owner will `git init` and push to GitHub (deliverable)                                                                                                                    |
+| Area                 | State                                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/support-api`   | Auth with DB-backed sessions, RBAC, tickets, messages, internal notes, attachments, stats, agents, AI routes, OKF knowledge loader                                 |
+| `apps/support-panel` | Auth, customer and agent pages, AI panels and chatbot (TanStack Router/Query/Form/Table, ky)                                                                       |
+| `packages/*`         | `result`, `logger`, `db` (schema, migration, seed), `contracts`, `env`                                                                                             |
+| AI model             | **Nemotron 3.5 Lightning** via any OpenAI-compatible API (Vercel AI SDK), behind an `AiProvider` interface ([`08-ai-integration.md`](./docs/08-ai-integration.md)) |
+| Tests                | Vitest. Database tests are skipped unless `TEST_DB_URL` or `RUN_DB_INTEGRATION=true` is set                                                                        |
+| Not done             | Stretch items (`index` strategy evaluation, `pnpm kb:eval`), deployment, fresh-clone check                                                                         |
 
 ## 3. Doc map — what to read for which task
 
@@ -83,7 +80,8 @@ support-system/
 │   ├── result/                 # @support-system/result   — AppError + Result helpers
 │   ├── logger/                 # @support-system/logger   — wide-event logging
 │   ├── db/                     # @support-system/db       — Drizzle schema, pool, migrations
-│   └── contracts/              # @support-system/contracts — NEW: shared Zod schemas/enums
+│   ├── contracts/              # @support-system/contracts — shared Zod schemas/enums
+│   └── env/                    # @support-system/env      — root .env loading + validation
 ├── pnpm-workspace.yaml         # workspaces + dependency catalog
 ├── vitest.config.ts            # one Vitest "project" per workspace
 ├── .oxlintrc.json  .oxfmtrc.json
@@ -106,8 +104,8 @@ pnpm db:generate         # drizzle-kit: create SQL migration from schema changes
 pnpm db:migrate          # apply migrations
 pnpm db:push             # dev-only shortcut; do not use for the committed schema history
 pnpm db:studio
-pnpm kb:lint             # validate the OKF knowledge bundle (planned script, see docs/15)
-pnpm kb:sync             # project the bundle into the knowledge_base table (planned script)
+pnpm kb:lint             # validate the OKF knowledge bundle (see docs/15)
+pnpm kb:sync             # project the bundle into the knowledge_base table
 pnpm kb:eval             # run the golden-question set against the knowledge strategy (planned; gates any RAG escalation)
 ```
 
@@ -145,7 +143,7 @@ Before declaring any task done run: `pnpm lint && pnpm format:check && pnpm test
 
 ## 10. Helpful skills (use if your agent supports them)
 
-the current Gemini API docs for Gemma (when writing/changing AI code — verify the `@google/genai` request fields and the model id; they are deliberately not pinned in the docs), `logging-best-practices` (wide events), `api-security-best-practices`, `vercel-react-best-practices`, and `frontend-design` / `ui-ux-pro-max` (UI polish — but [`07-ui-design.md`](./docs/07-ui-design.md) wins on any conflict).
+the current Vercel AI SDK docs (when writing/changing AI code — they ship in `node_modules/ai/docs`) and the host's model page, `logging-best-practices` (wide events), `api-security-best-practices`, `vercel-react-best-practices`, and `frontend-design` / `ui-ux-pro-max` (UI polish — but [`07-ui-design.md`](./docs/07-ui-design.md) wins on any conflict).
 
 ## 11. AI-assistant disclosure
 
