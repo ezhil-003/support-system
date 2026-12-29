@@ -24,7 +24,7 @@ These are public demo accounts on made-up data, so other visitors can change wha
 
 Things to try: as a customer, ask the chatbot "How do webhook retries work?". As an agent, open the "Duplicate charge on March invoice" ticket, request a draft reply and read the internal note; then sign in as `customer1` and check the note is gone.
 
-**Known limit of the live demo:** file attachments need a Vercel Blob token, which is not configured there, so attach files on a local run.
+File attachments work on the live demo and are kept in a private Vercel Blob store: a file is only served through the API, to someone allowed to see the ticket.
 
 ## Documentation
 
