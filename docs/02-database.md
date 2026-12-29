@@ -253,10 +253,10 @@ knowledge_base, answer_cache, kb_gaps  (standalone)
 ```bash
 # edit packages/db/src/schema/*.ts
 pnpm db:generate        # writes packages/db/drizzle/NNNN_name.sql  → REVIEW the SQL, commit it
-pnpm db:migrate         # applies pending migrations to DATABASE_URL
+pnpm db:migrate         # applies pending migrations to DB_URL
 ```
 
-Gotcha: `drizzle.config.ts` reads `process.env.DATABASE_URL` and **does not load `.env` files**. Either export it (`set -a; source apps/support-api/.env; set +a`) or add a small `import 'dotenv/config'` + `packages/db/.env`. Pick one, document in README ([`11-environment-and-setup.md`](./11-environment-and-setup.md)).
+`drizzle.config.ts` and the scripts read `DB_URL` from the root `.env` through `@support-system/env`; a `DB_URL` already set in the shell wins.
 
 **pgvector.** Migration `0002_retrieval_and_usage.sql` starts with `CREATE EXTENSION IF NOT EXISTS vector`. The server must have pgvector installed (Postgres.app and the `pgvector/pgvector` image do), and because it is not a trusted extension, a superuser or the host has to run or allow that statement.
 

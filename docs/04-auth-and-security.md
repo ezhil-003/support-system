@@ -119,7 +119,7 @@ Details in [`06-frontend-guide.md`](./06-frontend-guide.md) §5. Summary:
 | SEC-3 | RBAC                        | `authorize()` + service predicates; matrix tests per role                                                                                                      |
 | SEC-4 | No cross-customer access    | visibility predicate in queries; tests: customer B gets 404 for customer A's ticket on GET/PUT/DELETE/messages/attachments                                     |
 | SEC-5 | Input validation            | Zod on body/query/params for every route; strict objects; UUID params; length caps; file allow-list                                                            |
-| SEC-6 | Secrets in env              | t3-env schema (`JWT_SECRET` ≥ 32 chars required, `DATABASE_URL`, `MODEL_API_KEY`) ; `.env` git-ignored; `.env.example` has placeholders only                   |
+| SEC-6 | Secrets in env              | t3-env schema (`JWT_SECRET` ≥ 32 chars required, `DB_URL`, `MODEL_API_KEY`) ; `.env` git-ignored; `.env.example` has placeholders only                         |
 | SEC-7 | AI output validated         | Zod schemas + enum/length/grounding checks before store/return ([`08-ai-integration.md`](./08-ai-integration.md) §6)                                           |
 | SEC-8 | No sensitive error info     | central handler masks 5xx messages, no stack outside dev, no SQL, no upstream bodies; logger redacts `password`, `token`, `authorization`, `cookie`, `apiKey`… |
 

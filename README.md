@@ -4,6 +4,30 @@ The help desk for **PulseHook**, a fictional subscription service that delivers 
 
 Customers raise and track support tickets; support agents triage, assign, reply, write internal notes, and resolve them. AI (**NVIDIA Nemotron 3.5 Lightning** through any OpenAI-compatible API) classifies tickets, drafts replies **for human review** (never auto-sent), and powers a help chatbot that answers only from an **Open Knowledge Format (OKF v0.2)** bundle of Markdown articles, with **hybrid retrieval** (pgvector + full-text) once the bundle outgrows the prompt. Agents also get ticket summaries, similar resolved tickets, assignee suggestions and an insights page.
 
+## Live Demo
+
+|            |                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------- |
+| Portal     | <https://project-hwxci.vercel.app> ([sign in](https://project-hwxci.vercel.app/login)) |
+| API health | <https://project-us7eb.vercel.app/api/health>                                          |
+
+Sign in with any of these. The same accounts exist locally after `pnpm db:seed`.
+
+| Role          | Email                    | Name           | Password        | Sees                                  |
+| ------------- | ------------------------ | -------------- | --------------- | ------------------------------------- |
+| Support Agent | `agent1@support.test`    | Alex Agent     | `Passw0rd!demo` | All tickets, internal notes, insights |
+| Support Agent | `agent2@support.test`    | Sam Support    | `Passw0rd!demo` | All tickets, internal notes, insights |
+| Customer      | `customer1@support.test` | Chris Customer | `Passw0rd!demo` | Own tickets only, help chatbot        |
+| Customer      | `customer2@support.test` | Jamie Customer | `Passw0rd!demo` | Own tickets only, help chatbot        |
+
+These are public demo accounts on made-up data, so other visitors can change what you see.
+
+Things to try: as a customer, ask the chatbot "How do webhook retries work?". As an agent, open the "Duplicate charge on March invoice" ticket, request a draft reply and read the internal note; then sign in as `customer1` and check the note is gone.
+
+**Known limit of the live demo:** file attachments need a Vercel Blob token, which is not configured there, so attach files on a local run.
+
+## Documentation
+
 - **API reference:** [`docs/03-api-reference.md`](./docs/03-api-reference.md)
 - **Postman collection:** [`docs/postman/support-portal.postman_collection.json`](./docs/postman/support-portal.postman_collection.json) (+ [`local.postman_environment.json`](./docs/postman/local.postman_environment.json))
 - **AI integration & prompts:** [`docs/08-ai-integration.md`](./docs/08-ai-integration.md) · **OKF knowledge design:** [`docs/15-knowledge-okf.md`](./docs/15-knowledge-okf.md)
@@ -45,16 +69,9 @@ Verify health: `curl http://localhost:4000/api/health`
 
 To run the whole application in containers instead: `docker compose --profile app up --build`, then `docker compose --profile app run --rm --no-deps migrate pnpm db:seed` for the demo accounts ([setup guide §6](./docs/11-environment-and-setup.md)).
 
-### Demo Accounts (Development Only)
+### Demo Accounts
 
-Created idempotently by `pnpm db:seed` (refuses to run when `NODE_ENV=production`):
-
-| Role          | Email                                       | Password        |
-| ------------- | ------------------------------------------- | --------------- |
-| Support Agent | `agent1@support.test` ("Alex Agent")        | `Passw0rd!demo` |
-| Support Agent | `agent2@support.test` ("Sam Support")       | `Passw0rd!demo` |
-| Customer      | `customer1@support.test` ("Chris Customer") | `Passw0rd!demo` |
-| Customer      | `customer2@support.test` ("Jamie Customer") | `Passw0rd!demo` |
+`pnpm db:seed` creates the four accounts listed under [Live Demo](#live-demo), with six sample tickets. It is safe to run twice, and refuses to run when `NODE_ENV=production`.
 
 ## AI Integration Summary
 

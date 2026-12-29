@@ -9,7 +9,7 @@ src/
 ├── app.ts                  EXISTS  createApp(): middleware order, mounts router at /api/v1 → change to /api
 ├── server.ts               EXISTS  startServer(): DB init, listen, graceful shutdown (exported for tests)
 ├── config/
-│   ├── environment.ts      EXISTS  t3-env schema → ADD JWT_*, BCRYPT_ROUNDS, AI_*, UPLOAD_*; make DATABASE_URL required
+│   ├── environment.ts      EXISTS  t3-env schema → ADD JWT_*, BCRYPT_ROUNDS, AI_*, UPLOAD_*; make DB_URL required
 │   └── constants.ts        EXISTS  → ADD 403/409/429/502/503 + ticket/AI limits
 ├── routes/
 │   ├── index.ts            EXISTS  /health + mounts → mount auth, tickets, ai, agents
@@ -233,7 +233,7 @@ Never start work after a response with a loose promise: a restart loses it, and 
 
 ## 9. Config
 
-Add to `config/environment.ts` (names in [`11-environment-and-setup.md`](./11-environment-and-setup.md)). Use `z.coerce` for numbers, `.min(32)` on `JWT_SECRET`, make `DATABASE_URL` **required** outside `test`. `config/environment.ts` loads `dotenv` itself (`import 'dotenv/config'`) from the process CWD (`apps/support-api/` when started via pnpm filters).
+Add to `config/environment.ts` (names in [`11-environment-and-setup.md`](./11-environment-and-setup.md)). Use `z.coerce` for numbers, `.min(32)` on `JWT_SECRET`, make `DB_URL` **required** outside `test`. `config/environment.ts` loads `dotenv` itself (`import 'dotenv/config'`) from the process CWD (`apps/support-api/` when started via pnpm filters).
 
 ## 10. Import rules & gotchas
 

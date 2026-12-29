@@ -26,8 +26,9 @@ The mandatory features are implemented. Check the code and [`13-implementation-p
 | `apps/support-panel` | Landing page, auth, customer and agent pages, AI panels and chatbot, insights page (TanStack Router/Query/Form/Table, ky)                                                                             |
 | `packages/*`         | `result`, `logger`, `db` (schema, migration, seed), `contracts`, `env`                                                                                                                                |
 | AI model             | **Nemotron 3.5 Lightning** via any OpenAI-compatible API (Vercel AI SDK), behind an `AiProvider` interface ([`08-ai-integration.md`](./docs/08-ai-integration.md))                                    |
+| Deployment           | Vercel (panel <https://project-hwxci.vercel.app>, API <https://project-us7eb.vercel.app>), Neon Postgres, seeded with the demo accounts                                                               |
 | Tests                | Vitest. Database tests are skipped unless `TEST_DB_URL` or `RUN_DB_INTEGRATION=true` is set                                                                                                           |
-| Not done             | Email notifications, token-by-token streaming, deployment, fresh-clone check                                                                                                                          |
+| Not done             | Email notifications, token-by-token streaming, attachments on the live deployment (no Blob token), fresh-clone check                                                                                  |
 
 ## 3. Doc map — what to read for which task
 

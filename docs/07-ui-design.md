@@ -79,7 +79,9 @@ Test at 360, 768, 1280 widths. No horizontal page scroll at any width (tables sc
 
 ### 5.0 Landing `/` (signed-out visitors)
 
-Explains what the portal does and how it is built, with the product itself as evidence: a hero with a real-looking ticket, the journey of one ticket (what happens / what makes it safe), the design decisions (usual way / our way / why), and what the AI may not do. All copy is in `features/landing/content.ts`; a row may only claim what the code does. No statistics, logos or testimonials. A signed-in visitor goes straight to their role home.
+Explains what the portal does and how it is built, with the product itself as evidence: a hero with a real-looking ticket, the demo accounts (`#demo`), the journey of one ticket (what happens / what makes it safe), the design decisions (usual way / our way / why), and what the AI may not do. All copy is in `features/landing/content.ts`; a row may only claim what the code does. No statistics, logos or testimonials. A signed-in visitor goes straight to their role home.
+
+For interviewers it also shows: measured results of the three knowledge pipelines (`#results`) with the cost of 1,000 questions at dated list prices, why the articles are OKF and where tokens are saved (`#knowledge`), the model choice (`#model`) and the tech stack (`#stack`). Every figure lives in `features/landing/content.ts` and comes from `pnpm kb:eval full index rag`; rerun it and update the figures and their date together. Cost is computed from the token counts, never typed in.
 
 ### 5.1 Login `/login`
 

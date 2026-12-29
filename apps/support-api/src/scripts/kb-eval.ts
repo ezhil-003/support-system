@@ -80,7 +80,7 @@ function countingProvider() {
     model,
     extraBody,
   });
-  const total = { tokens: 0 };
+  const total = { input: 0, output: 0 };
   const provider: AiProvider = {
     name: inner.name,
     model: inner.model,
@@ -89,7 +89,8 @@ function countingProvider() {
       const result = await inner.completeJson(request);
       if (result.isOk()) {
         const { inputTokens, outputTokens } = result.value.usage;
-        total.tokens += inputTokens + outputTokens;
+        total.input += inputTokens;
+        total.output += outputTokens;
       }
       return result;
     },
@@ -142,7 +143,8 @@ async function evaluate(strategy: (typeof STRATEGIES)[number]) {
   latencies.sort((a, b) => a - b);
   print(
     `${strategy}: answered ${percent(answered, answerable.length)}, cited the right article ${percent(cited, answerable.length)}, fallback ${percent(fellBack, unanswerable)}, ` +
-      `${Math.round(total.tokens / questions.length)} tokens/question, p95 ${latencies[Math.floor(latencies.length * 0.95)]} ms, ${errors} error(s)`,
+      `${Math.round(total.input / questions.length)} input + ${Math.round(total.output / questions.length)} output tokens/question, ` +
+      `median ${latencies[Math.floor(latencies.length / 2)]} ms, p95 ${latencies[Math.floor(latencies.length * 0.95)]} ms, ${errors} error(s)`,
   );
   for (const failure of failures) print(`  ${failure}`);
 }
