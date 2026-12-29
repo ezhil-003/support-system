@@ -1,0 +1,60 @@
+{
+  "name": "support-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Production-ready Express TypeScript application",
+  "keywords": [
+    "api",
+    "express",
+    "typescript"
+  ],
+  "license": "ISC",
+  "author": "",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc && tsc-alias",
+    "start": "node --enable-source-maps dist/server.js",
+    "kb:lint": "tsx src/scripts/kb-lint.ts",
+    "kb:sync": "tsx src/scripts/kb-sync.ts",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@google/genai": "catalog:",
+    "@support-system/contracts": "workspace:*",
+    "@support-system/db": "workspace:*",
+    "@support-system/env": "workspace:*",
+    "@support-system/logger": "workspace:*",
+    "@support-system/result": "workspace:*",
+    "bcryptjs": "catalog:",
+    "compression": "^1.8.1",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.2.1",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "catalog:",
+    "multer": "catalog:",
+    "pino": "catalog:",
+    "pino-pretty": "catalog:",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "catalog:",
+    "@types/compression": "^1.8.1",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.5",
+    "@types/jsonwebtoken": "catalog:",
+    "@types/multer": "catalog:",
+    "@types/node": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "tsc-alias": "^1.8.16",
+    "tsconfig-paths": "^4.2.0",
+    "tsx": "catalog:",
+    "typescript": "catalog:"
+  }
+}

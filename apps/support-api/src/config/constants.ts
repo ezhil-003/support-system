@@ -1,0 +1,30 @@
+export const Constants = {
+  HTTP_STATUS: {
+    OK: 200,
+    CREATED: 201,
+    NO_CONTENT: 204,
+    BAD_REQUEST: 400,
+    UNAUTHORIZED: 401,
+    FORBIDDEN: 403,
+    NOT_FOUND: 404,
+    CONFLICT: 409,
+    RATE_LIMITED: 429,
+    INTERNAL_ERROR: 500,
+    BAD_GATEWAY: 502,
+    SERVICE_UNAVAILABLE: 503,
+  },
+  PAGINATION: {
+    DEFAULT_PAGE: 1,
+    DEFAULT_LIMIT: 10,
+    MAX_LIMIT: 100,
+  },
+  IDEMPOTENCY: {
+    TTL_MS: 24 * 60 * 60 * 1000,
+  },
+  RATE_LIMIT: {
+    GLOBAL_WINDOW_MS: 15 * 60 * 1000,
+    GLOBAL_MAX: 300,
+    AUTH_WINDOW_MS: 15 * 60 * 1000,
+    AUTH_MAX: 10,
+  },
+} as const;
