@@ -1,0 +1,35 @@
+{
+  "name": "support-system",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:api": "pnpm --filter support-api dev",
+    "dev:panel": "pnpm --filter support-panel dev",
+    "build": "pnpm --filter \"./packages/*\" build && pnpm --filter \"./apps/*\" build",
+    "build:packages": "pnpm --filter \"./packages/*\" build",
+    "build:api": "pnpm --filter @support-system/* build && pnpm --filter support-api build",
+    "build:panel": "pnpm --filter support-panel build",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "pnpm --filter @support-system/db db:generate",
+    "db:migrate": "pnpm --filter @support-system/db db:migrate",
+    "db:seed": "pnpm --filter @support-system/db db:seed",
+    "db:push": "pnpm --filter @support-system/db db:push",
+    "db:studio": "pnpm --filter @support-system/db db:studio",
+    "kb:lint": "pnpm --filter support-api kb:lint",
+    "kb:sync": "pnpm --filter support-api kb:sync",
+    "clean": "pnpm -r --if-present clean"
+  },
+  "devDependencies": {
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "packageManager": "pnpm@12.11.2"
+}
