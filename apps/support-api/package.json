@@ -23,12 +23,13 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@google/genai": "catalog:",
+    "@ai-sdk/openai-compatible": "catalog:",
     "@support-system/contracts": "workspace:*",
     "@support-system/db": "workspace:*",
     "@support-system/env": "workspace:*",
     "@support-system/logger": "workspace:*",
     "@support-system/result": "workspace:*",
+    "ai": "catalog:",
     "bcryptjs": "catalog:",
     "compression": "^1.8.1",
     "cors": "^2.8.5",

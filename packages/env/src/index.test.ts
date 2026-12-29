@@ -16,6 +16,21 @@ describe('@support-system/env', () => {
     expect(parsed.KB_WATCH).toBe(false);
   });
 
+  it('parses AI_EXTRA_BODY as a JSON object and rejects anything else', () => {
+    const parsed = createServerEnv({
+      NODE_ENV: 'test',
+      AI_EXTRA_BODY: '{"chat_template_kwargs":{"enable_thinking":false}}',
+    });
+    expect(parsed.AI_EXTRA_BODY).toEqual({
+      chat_template_kwargs: { enable_thinking: false },
+    });
+    for (const bad of ['not json', '[1]', 'null']) {
+      expect(() =>
+        createServerEnv({ NODE_ENV: 'test', AI_EXTRA_BODY: bad }),
+      ).toThrow();
+    }
+  });
+
   it('requires DB_URL and a >=32 char JWT_SECRET outside test', () => {
     expect(() =>
       createServerEnv({

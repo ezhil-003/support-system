@@ -26,10 +26,10 @@ const config = {
 
   ai: {
     enabled: env.AI_ENABLED,
-    provider: env.AI_PROVIDER,
-    geminiApiKey: env.GEMINI_API_KEY,
-    model: env.AI_MODEL,
     baseUrl: env.AI_BASE_URL,
+    model: env.AI_MODEL,
+    apiKey: env.MODEL_API_KEY,
+    extraBody: env.AI_EXTRA_BODY,
     timeoutMs: env.AI_TIMEOUT_MS,
     rateLimitMax: env.AI_RATE_LIMIT_MAX,
     rateLimitWindowMs: env.AI_RATE_LIMIT_WINDOW_MS,

@@ -48,6 +48,19 @@ const booleanString = (defaultValue: 'true' | 'false') =>
     .default(defaultValue)
     .transform((value) => value === 'true');
 
+const jsonObject = z.string().transform((value, ctx) => {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Reported below.
+  }
+  ctx.addIssue({ code: 'custom', message: 'must be a JSON object' });
+  return z.NEVER;
+});
+
 export function createServerEnv(
   runtimeEnv: Record<string, string | undefined> = process.env,
 ) {
@@ -88,16 +101,17 @@ export function createServerEnv(
 
       // AI
       AI_ENABLED: booleanString('true'),
-      AI_PROVIDER: z.enum(['gemini', 'openai-compatible']).default('gemini'),
-      GEMINI_API_KEY: z.string().min(1).optional(),
-      AI_MODEL: z.string().min(1).default('gemma-4-26b-a4b-it'),
+      // Any OpenAI-compatible host; all three are needed for AI features.
       AI_BASE_URL: z.url().optional(),
+      AI_MODEL: z.string().min(1).optional(),
+      MODEL_API_KEY: z.string().min(1).optional(),
+      AI_EXTRA_BODY: jsonObject.optional(),
       AI_TIMEOUT_MS: z.coerce
         .number()
         .int()
         .min(1000)
         .max(120_000)
-        .default(20_000),
+        .default(30_000),
       AI_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(20),
       AI_RATE_LIMIT_WINDOW_MS: z.coerce
         .number()

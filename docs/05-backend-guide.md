@@ -44,7 +44,7 @@ src/
 └── *.test.ts               tests colocated (app.test.ts exists)
 ```
 
-Dependencies to add to `apps/support-api`: `bcryptjs`, `jsonwebtoken` (+ `@types/…`), `multer` (+ `@types/multer`), `@google/genai`, `yaml`, and `@support-system/contracts` (workspace). Put shared versions in the pnpm `catalog:` if more than one package uses them.
+Dependencies to add to `apps/support-api`: `bcryptjs`, `jsonwebtoken` (+ `@types/…`), `multer` (+ `@types/multer`), `ai`, `@ai-sdk/openai-compatible`, `yaml`, and `@support-system/contracts` (workspace). Put shared versions in the pnpm `catalog:` if more than one package uses them.
 
 ## 2. Request pipeline (order matters; already set in `app.ts`)
 
@@ -162,7 +162,7 @@ return err(
   }),
 );
 return err(
-  AppErrors.externalService('gemini', 'AI provider unavailable', {
+  AppErrors.externalService('ai', 'AI provider unavailable', {
     statusCode: 503,
     cause,
   }),
@@ -200,7 +200,7 @@ appLogger.current().business('ai', {
 ```
 ai/
 ├── provider.ts            interface AiProvider { completeJson<T>(…), completeText(…) }  (provider-agnostic)
-├── gemini.provider.ts     Gemini API / Gemma 4: function calling + JSON-in-text fallback, timeout/retry/error mapping
+├── openai-compatible.provider.ts  Vercel AI SDK: forced tool call + JSON-in-text fallback, deadline/retry/error mapping
 ├── prompts/               classify.ts, reply.ts, chat.ts  → exported builders returning {system, user}
 ├── schemas.ts             Zod output schemas (or in contracts if the SPA needs types)
 ├── (no retrieval.ts)      knowledge comes from src/knowledge (OKF bundle in context), see 15-knowledge-okf.md

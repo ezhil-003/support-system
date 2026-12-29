@@ -61,4 +61,4 @@ After editing `packages/*`: `pnpm build:packages`.
 - `src/utils/db.ts` — `database` singleton (`query`, `tx`, `health`); `src/utils/logger.ts` — `appLogger`.
 - `knowledge/` — the **OKF v0.2 knowledge bundle** (Markdown + YAML frontmatter). Edit articles here, run `pnpm kb:lint`; the AI reads it from memory, never from the DB. Keep the simplest strategy that passes `pnpm kb:eval`; RAG only via the gate in docs/15 §5.3 (D-15, D-28). `eval/kb-questions.json` is the golden question set.
 - `uploads/` (new, git-ignored) — attachments.
-- AI = Gemma 4 26B A4B via the Gemini API (`src/ai/gemini.provider.ts`); keep outputs Zod-validated and chat answers grounded (cited ids + verbatim evidence).
+- AI = Nemotron 3.5 Lightning via an OpenAI-compatible API and the Vercel AI SDK (`src/ai/openai-compatible.provider.ts`); keep outputs Zod-validated and chat answers grounded (cited ids + verbatim evidence).

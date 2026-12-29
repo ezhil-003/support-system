@@ -14,7 +14,7 @@
                                                                       ▼               ▼
                                                            ┌────────────────┐  ┌───────────────────┐
                                                            │  PostgreSQL    │  │  AI provider API  │
-                                                           │  users,tickets │  │  (Gemma 4/Gemini) │
+                                                           │  users,tickets │  │  (OpenAI-compat.)│
                                                            │  messages,kb…  │  └───────────────────┘
                                                            └────────────────┘
                                                            ┌────────────────┐
@@ -147,7 +147,7 @@ Customer asks ─▶ POST /api/ai/chat {message, history?}
         ├─ context: `full` → all active concepts rendered into <knowledge>
         │           `index` (bundle too big) → select ≤3 ids from the OKF index (1 cheap call) → load only those
         ├─ empty bundle / empty selection? → fixed "I couldn't find that…" (no answer call)
-        ├─ provider call (Gemma 4 via Gemini API) → JSON {answered, answer, sourceIds, evidence}
+        ├─ provider call (OpenAI-compatible API) → JSON {answered, answer, sourceIds, evidence}
         └─ verify: ids ⊆ context ids, evidence quote found verbatim in a cited article,
            else one corrective retry, else answered=false + fallback → 200
 ```
@@ -167,7 +167,7 @@ Customer asks ─▶ POST /api/ai/chat {message, history?}
 
 ## 7. Technology list (for the README / AI-integration write-up)
 
-Node 24, Express 5, TypeScript 7, Zod 4, Drizzle ORM + `pg`, PostgreSQL, `better-result`, Pino + OpenTelemetry API, helmet, cors, compression, express-rate-limit, `bcryptjs`, `jsonwebtoken`, `multer`, `@google/genai` (Gemini API → Gemma 4 26B A4B), `yaml` (OKF frontmatter) — React 19 (+ React Compiler), Vite 8, TanStack Router/Query, Tailwind CSS 4 — pnpm workspaces, Oxlint, Oxfmt, Vitest.
+Node 24, Express 5, TypeScript 7, Zod 4, Drizzle ORM + `pg`, PostgreSQL, `better-result`, Pino + OpenTelemetry API, helmet, cors, compression, express-rate-limit, `bcryptjs`, `jsonwebtoken`, `multer`, `ai` + `@ai-sdk/openai-compatible` (Nemotron 3.5 Lightning), `yaml` (OKF frontmatter) — React 19 (+ React Compiler), Vite 8, TanStack Router/Query, Tailwind CSS 4 — pnpm workspaces, Oxlint, Oxfmt, Vitest.
 
 ## 8. Known limits (acceptable for the assessment, mention in README)
 

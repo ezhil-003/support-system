@@ -31,7 +31,7 @@ import type { AuthenticatedUser } from '@/types/express.d.ts';
 import config from '@/config/environment.js';
 import database from '@/utils/db.js';
 import appLogger from '@/utils/logger.js';
-import { GeminiProvider } from './gemini.provider.js';
+import { OpenAiCompatibleProvider } from './openai-compatible.provider.js';
 import { buildChatPrompt } from './prompts/chat.js';
 import { buildClassifyPrompt } from './prompts/classify.js';
 import { buildReplyPrompt, type ReplyPromptMessage } from './prompts/reply.js';
@@ -68,7 +68,7 @@ function extractFirstName(fullName: string): string {
 
 export class AiService {
   private readonly injectedProvider?: AiProvider;
-  private cachedGeminiProvider?: GeminiProvider;
+  private cachedProvider?: OpenAiCompatibleProvider;
   private readonly knowledge: KnowledgeService;
 
   constructor(options?: AiServiceOptions) {
@@ -82,25 +82,26 @@ export class AiService {
     }
     if (!config.ai.enabled) {
       return err(
-        AppErrors.externalService('gemini', 'AI features are disabled', {
+        AppErrors.externalService('ai', 'AI features are disabled', {
           statusCode: 503,
         }),
       );
     }
-    if (!config.ai.geminiApiKey) {
+    const { apiKey, baseUrl, model, extraBody } = config.ai;
+    if (!apiKey || !baseUrl || !model) {
       return err(
-        AppErrors.externalService('gemini', 'AI is not configured', {
+        AppErrors.externalService('ai', 'AI is not configured', {
           statusCode: 503,
         }),
       );
     }
-    if (!this.cachedGeminiProvider) {
-      this.cachedGeminiProvider = new GeminiProvider({
-        apiKey: config.ai.geminiApiKey,
-        model: config.ai.model,
-      });
-    }
-    return ok(this.cachedGeminiProvider);
+    this.cachedProvider ??= new OpenAiCompatibleProvider({
+      apiKey,
+      baseUrl,
+      model,
+      extraBody,
+    });
+    return ok(this.cachedProvider);
   }
 
   private async runClassificationModel(
@@ -130,7 +131,7 @@ export class AiService {
         jsonSchema: CLASSIFICATION_JSON_SCHEMA,
         maxTokens: 500,
         temperature: 0.2,
-        timeoutMs: Math.min(config.ai.timeoutMs, 15_000),
+        timeoutMs: config.ai.timeoutMs,
       });
 
       if (call.isErr()) {

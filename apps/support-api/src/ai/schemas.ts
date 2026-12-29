@@ -92,6 +92,8 @@ const PROMPT_LEAK_MARKERS = [
   'submit_answer',
   'select_articles',
   '<|',
+  '<think>',
+  '</think>',
 ];
 
 const ROLE_PREFIX_LINE_REGEX = /^(?:system|assistant)\s*:/im;

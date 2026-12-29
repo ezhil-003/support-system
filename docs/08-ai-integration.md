@@ -6,27 +6,44 @@ Knowledge handling (OKF bundle, context strategies, grounding) is specified in [
 
 ## 1. Model & provider
 
-|            |                                                                                                                                                                                                                                                                                        |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model      | **Gemma 4 26B A4B (instruction-tuned)** — open-weight (Apache 2.0) mixture-of-experts: 25.2 B total / 3.8 B active parameters, 256 K context, native function calling, native `system` role, optional thinking mode ([model card](https://ai.google.dev/gemma/docs/core/model_card_4)) |
-| Hosted via | **Gemini API / Google AI Studio** — model id `gemma-4-26b-a4b-it` (so the PDF's "OpenAI / Gemini / Claude API" requirement is met literally: we call the Gemini API)                                                                                                                   |
-| SDK        | `@google/genai` (JavaScript). API key: `GEMINI_API_KEY` (create at aistudio.google.com/apikey)                                                                                                                                                                                         |
-| Config     | `AI_MODEL` (default `gemma-4-26b-a4b-it`), `AI_PROVIDER` (`gemini` default), `AI_TIMEOUT_MS`, `AI_ENABLED` — [`11-environment-and-setup.md`](./11-environment-and-setup.md)                                                                                                            |
+|            |                                                                                                                                                                  |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model      | **NVIDIA Nemotron 3.5 Lightning** (30B A3B), id `nvidia/nemotron-3.5-lightning-30b-a3b`                                                                          |
+| Hosted via | NVIDIA's OpenAI-compatible API, `https://integrate.api.nvidia.com/v1` (free trial; [model page](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b)) |
+| SDK        | Vercel AI SDK: `ai` + `@ai-sdk/openai-compatible`                                                                                                                |
+| Config     | `AI_BASE_URL`, `MODEL_API_KEY`, `AI_MODEL`, `AI_EXTRA_BODY`, `AI_TIMEOUT_MS`, `AI_ENABLED` — [`11-environment-and-setup.md`](./11-environment-and-setup.md)      |
 
-> Naming note: the owner referred to the model as "Gemma 4 24B A4B"; the published model is **26B A4B** (id above). If a different Gemma size is intended, only `AI_MODEL` changes. Verify the id and the SDK's request-config field names against the current Gemini API docs when implementing (they are not pinned here).
+**No vendor lock-in.** Any OpenAI-compatible host works by editing `.env` only. For example, Gemini: `AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, a Gemini key in `MODEL_API_KEY`, a Gemini model id, and no `AI_EXTRA_BODY`. (Not yet tested with a live Gemini key.)
+
+**Data terms.** Free trial endpoints log use. Send demo data only, never real customer data.
 
 The API key exists only in the API process environment. It is never sent to the browser, logged, or committed.
 
-### 1.1 Why this model changes how we write prompts
+### 1.1 How the model shapes the design
 
-Only 3.8 B parameters are active per token, so compared with a frontier model it is **less reliable at long instructions, strict JSON, and resisting prompt injection**. The design compensates in code rather than hoping:
+A small, fast model is less reliable than a frontier model at long instructions, strict JSON, and resisting prompt injection. The design compensates in code:
 
 1. Short, explicit prompts; enumerated choices; **few-shot examples** in the system prompt.
-2. Structured output via **function calling**, with a text-JSON fallback — and _always_ Zod validation + one corrective retry.
+2. Structured output via a **forced tool call**, with a text-JSON fallback — and _always_ Zod validation + one corrective retry.
 3. **Deterministic grounding checks** for the chatbot (cited ids must exist; quoted evidence must literally occur in the cited article) instead of trusting "answered: true".
-4. Low temperature for structured calls (default 0.2). The model card's general-purpose sampling recommendation is `temperature=1.0, top_p=0.95, top_k=64`; use that for free-text drafting if low temperature makes drafts stiff — tune empirically, keep it in config constants.
-5. **Thinking mode OFF** (do not put `<|think|>` in the system prompt / don't enable the thinking config): faster, cheaper, and no reasoning text leaking into outputs. The provider adapter must ignore any "thought" parts if present. (If you ever run Gemma through Ollama, pass `think: false`; with thinking on, the answer can arrive in a separate field and the normal response comes back empty.)
+4. Low temperature for structured calls (0.2).
+5. **Reasoning OFF** through `AI_EXTRA_BODY`: otherwise reasoning tokens use up the small `maxTokens` budgets. Inline `<think>` blocks are stripped, and drafts containing a leftover tag are rejected.
 6. Everything the model returns is untrusted data; humans review anything important (rules in [`../AGENTS.md`](../AGENTS.md) §4).
+
+### 1.2 Using the model efficiently
+
+| Choice                                                                    | Effect                                                                  |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Whole knowledge bundle in context (about 1,650 tokens of a 16,000 budget) | no vector database, no embedding calls, no extra article-selection call |
+| Reasoning off                                                             | 0 reasoning tokens; replies fit 400–500 token caps                      |
+| Forced tool call for structured output                                    | one call gives typed data; a second only when validation fails          |
+| Static system prompt and knowledge before the changing question           | prefix-cache friendly on hosts that cache                               |
+| Output caps per feature, input truncation, per-user rate limit            | bounded cost and abuse                                                  |
+| One deadline per call; retries honour `retry-after`                       | a slow or limited host never hangs a request                            |
+| No AI call when no article is active                                      | no wasted requests                                                      |
+| Classification runs after the ticket is saved                             | ticket creation never waits for the model                               |
+
+Measured on 2026-12-30 with fictional data: a classification uses about 420 input and 80 output tokens; chat median about 2 s (slowest about 9 s) with 18 of 20 golden questions correct and all 4 unanswerable ones refused. The free endpoint's latency varies, which is why `AI_TIMEOUT_MS` is 30 s.
 
 ## 2. Provider abstraction (`src/ai/provider.ts`)
 
@@ -58,9 +75,9 @@ export interface AiProvider {
 ```
 
 - The provider **never throws**; every failure is mapped to an `AppError` (§7). The service validates with Zod — the provider doesn't trust the model, the service doesn't trust the provider.
-- **`GeminiProvider`** (default): `ai.models.generateContent({ model, contents, config })` with `systemInstruction`. For `completeJson`: declare one function (`schemaName`, parameters = `jsonSchema`) and require the model to call it (function-calling mode "ANY"/forced, if supported by the current API for this model); read `functionCall.args` from the response. **Fallback path** when the model answers in text instead: strip code fences, extract the first balanced `{…}`, `JSON.parse`. Ignore parts flagged as thoughts. Use the SDK's timeout/abort support; set SDK retries to 0 and do bounded retries ourselves (§7) so attempts are logged.
-- **`OpenAiCompatibleProvider`** _(stretch)_: `POST {AI_BASE_URL}/chat/completions` for local Ollama / vLLM / LM Studio serving the same model — handy offline, and shows provider-independence. Same interface, same validation.
-- Tests inject a `FakeProvider` (no network).
+- **`OpenAiCompatibleProvider`** (`openai-compatible.provider.ts`): `generateText` from the AI SDK. For `completeJson`: one tool (`schemaName`, input = `jsonSchema`) with `toolChoice` forcing it. **Fallback** when the model answers in text instead (the SDK raises `ToolChoiceViolationError`, which carries the reply): extract the first balanced `{…}` and `JSON.parse`.
+- One deadline (`timeoutMs`) covers every attempt, including the SDK's retries.
+- Tests inject a fake provider, or a fake `fetch` into the real adapter (no network).
 
 ## 3. Feature A — Ticket classification
 
@@ -236,19 +253,19 @@ Post-processing in the service (this is the "don't invent answers" guarantee, AI
 
 ## 7. Failure handling (AI-D3, AI-D5)
 
-Gemini API errors surface as HTTP status / `status` strings (e.g. `RESOURCE_EXHAUSTED` 429, `UNAVAILABLE` 503, `DEADLINE_EXCEEDED` 504, `INVALID_ARGUMENT` 400, `PERMISSION_DENIED` 403, `UNAUTHENTICATED` 401). The adapter normalises them.
+The adapter normalises the SDK's errors by HTTP status.
 
-| Failure                                               | Detection                                     | Handling                                                                                        | Client sees                                                                        |
-| ----------------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Disabled / no key                                     | `AI_ENABLED=false` / missing `GEMINI_API_KEY` | no call                                                                                         | `502` "AI features are disabled" / "AI is not configured"; ticket flows unaffected |
-| Timeout                                               | abort after `timeoutMs`                       | 1 retry (classification only)                                                                   | `502` "The AI service took too long"                                               |
-| Upstream 429 (free-tier quotas are low — expect this) | status                                        | retry ≤ 2× with exponential backoff + jitter, honour `retry-after`/`retryDelay` (cap 8 s total) | `429 RATE_LIMITED` + `Retry-After`                                                 |
-| Upstream 5xx / 503 / network                          | status                                        | same retry policy                                                                               | `502 EXTERNAL_SERVICE_ERROR`                                                       |
-| Upstream 400/401/403/404                              | status                                        | **no retry**; log at `error` (bad key/model/config)                                             | `502` generic — never the upstream body                                            |
-| Invalid/unsafe/ungrounded output                      | validation                                    | 1 corrective retry, then fail/fallback                                                          | `502` "unusable response" (chat: graceful fallback answer instead)                 |
-| Our per-user limiter                                  | express-rate-limit                            | —                                                                                               | `429 RATE_LIMITED`                                                                 |
+| Failure                          | Detection                                                                   | Handling                                                                    | Client sees                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Disabled / not configured        | `AI_ENABLED=false`, or `MODEL_API_KEY` / `AI_BASE_URL` / `AI_MODEL` missing | no call                                                                     | `502` "AI features are disabled" / "AI is not configured"; ticket flows unaffected |
+| Timeout                          | deadline of `timeoutMs`                                                     | no further attempts                                                         | `502` "The AI service took too long"                                               |
+| Upstream 429                     | status                                                                      | SDK retries ≤ 2× with backoff, honouring `retry-after`, inside the deadline | `429 RATE_LIMITED` + `Retry-After`                                                 |
+| Upstream 5xx / network           | status                                                                      | same retry policy                                                           | `502 EXTERNAL_SERVICE_ERROR`                                                       |
+| Upstream 400/401/403/404         | status                                                                      | **no retry**; log at `error` (bad key/model/config)                         | `502` generic — never the upstream body                                            |
+| Invalid/unsafe/ungrounded output | validation                                                                  | 1 corrective retry, then fail/fallback                                      | `502` "unusable response" (chat: graceful fallback answer instead)                 |
+| Our per-user limiter             | express-rate-limit                                                          | —                                                                           | `429 RATE_LIMITED`                                                                 |
 
-All provider failures become `AppErrors.externalService('gemini', msg, { statusCode, cause })` or `RateLimitedError`. Wide event on the request: `business('ai', { feature, model, strategy, latency_ms, attempts, input_tokens, output_tokens, outcome })` — **no prompt or output text**.
+All provider failures become `AppErrors.externalService('ai', msg, { statusCode, cause })` or `RateLimitedError`. The SDK's error object holds the request body, so only the status is kept as the cause. Wide event on the request: `business('ai', { feature, model, strategy, latency_ms, attempts, input_tokens, output_tokens, outcome })` — **no prompt or output text**.
 
 Cost/abuse controls: per-user limiter on `/api/ai/*`, input caps, `maxTokens` caps, classification not re-run automatically, `KB_CONTEXT_BUDGET_TOKENS` bounding prompt size.
 
@@ -258,10 +275,10 @@ Cost/abuse controls: per-user limiter on `/api/ai/*`, input caps, `maxTokens` ca
 
 ## 9. Testing AI code (no network in tests)
 
-- Inject `FakeProvider` into `ai.service`. Cases: valid function-call output; text-JSON fallback parse (fenced / with prose around); invalid enum → corrective retry → success; invalid twice → 502; upstream 429 → `RATE_LIMITED`; timeout; **chat: evidence not in article → retry → fallback**; unknown `sourceIds` dropped; `answered:true` without sources → fallback; empty bundle → no provider call (spy); `index` strategy: selection returns unknown ids → ignored, empty selection → fallback with a single provider call; prompt-injection text in a ticket is passed through delimited and the validator still enforces the schema.
+- Inject `FakeProvider` into `ai.service`, and a fake `fetch` into the adapter. Cases: valid function-call output; text-JSON fallback parse (fenced / with prose around); invalid enum → corrective retry → success; invalid twice → 502; upstream 429 → `RATE_LIMITED`; timeout; **chat: evidence not in article → retry → fallback**; unknown `sourceIds` dropped; `answered:true` without sources → fallback; empty bundle → no provider call (spy); `index` strategy: selection returns unknown ids → ignored, empty selection → fallback with a single provider call; prompt-injection text in a ticket is passed through delimited and the validator still enforces the schema.
 - Prompt snapshot tests (built `system`/`user` strings) keep this document and the code in sync.
 - Manual smoke (needs a key): the four PDF chatbot questions + one unanswerable ("What's the weather?") → fallback; one injection attempt in a ticket and in chat.
 
 ## 10. Deliverable-9 summary (paste into README)
 
-> **AI integration.** The portal uses **Gemma 4 26B A4B** (Google's open-weight MoE model) through the **Gemini API** for three features: (1) ticket triage — category, priority, summary and suggested resolution; (2) reply drafting for agents — always reviewed, edited and sent manually; (3) a help chatbot. Rather than starting with a vector database / RAG pipeline, the help content is an **Open Knowledge Format (OKF) bundle** — plain Markdown files with YAML frontmatter, versioned in git — that is placed directly into the model's context (with an OKF `index.md`-driven progressive-disclosure fallback for larger bundles; retrieval/RAG is a gated last resort, only if a measured evaluation shows the simpler strategies failing). The chatbot answers only from those articles; answers are checked deterministically (cited article ids must exist and quoted evidence must literally appear in the article), otherwise it says it doesn't know. All model output is schema-validated; user text is treated as untrusted data; failures, timeouts and rate limits are retried or handled and never block ticket creation. API keys live in environment variables only. Prompts: `docs/08-ai-integration.md`; knowledge design: `docs/15-knowledge-okf.md`.
+> **AI integration.** The portal uses **NVIDIA Nemotron 3.5 Lightning** through NVIDIA's OpenAI-compatible API, called with the **Vercel AI SDK** so the host and model can be changed in `.env` alone, for three features: (1) ticket triage — category, priority, summary and suggested resolution; (2) reply drafting for agents — always reviewed, edited and sent manually; (3) a help chatbot. Rather than starting with a vector database / RAG pipeline, the help content is an **Open Knowledge Format (OKF) bundle** — plain Markdown files with YAML frontmatter, versioned in git — that is placed directly into the model's context (with an OKF `index.md`-driven progressive-disclosure fallback for larger bundles; retrieval/RAG is a gated last resort, only if a measured evaluation shows the simpler strategies failing). The chatbot answers only from those articles; answers are checked deterministically (cited article ids must exist and quoted evidence must literally appear in the article), otherwise it says it doesn't know. All model output is schema-validated; user text is treated as untrusted data; failures, timeouts and rate limits are retried or handled and never block ticket creation. API keys live in environment variables only. Prompts: `docs/08-ai-integration.md`; knowledge design: `docs/15-knowledge-okf.md`.

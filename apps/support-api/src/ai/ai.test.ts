@@ -111,7 +111,7 @@ describe('AI parsing, prompt builders, grounding & service behavior', () => {
     let attempts = 0;
     const fakeProvider: AiProvider = {
       name: 'fake',
-      model: 'gemma-4-26b-a4b-it',
+      model: 'test-model',
       async completeJson(_req: CompleteJsonRequest) {
         attempts += 1;
         if (attempts === 1) {
@@ -183,7 +183,7 @@ describe('AI parsing, prompt builders, grounding & service behavior', () => {
   it('returns 502 after two invalid classification outputs and maps upstream 429 cleanly', async () => {
     const alwaysInvalid: AiProvider = {
       name: 'fake',
-      model: 'gemma-4-26b-a4b-it',
+      model: 'test-model',
       async completeJson() {
         return ok({
           value: { category: 'bogus' },
@@ -238,7 +238,7 @@ describe('AI parsing, prompt builders, grounding & service behavior', () => {
     // 1. Valid grounded response (unknown sourceId is dropped; verbatim quote passes)
     const groundedProvider: AiProvider = {
       name: 'fake',
-      model: 'gemma-4-26b-a4b-it',
+      model: 'test-model',
       async completeJson() {
         return ok({
           value: {

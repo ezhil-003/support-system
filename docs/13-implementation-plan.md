@@ -39,8 +39,8 @@ Backend and frontend can run in parallel (contract: [`03-api-reference.md`](./03
 ## Phase 4 — AI (≈ 2 h) [AI-_, BE-I_]
 
 - [x] **4.0** Knowledge module ([`15-knowledge-okf.md`](./15-knowledge-okf.md)): `src/knowledge/*` loader + `renderKnowledge` + `normalizeForQuote`, `KnowledgeService` (`full` strategy first), `kb:lint`, `kb:sync`, `knowledge_base` migration (`slug`, `updated_at`). Review/adjust the starter articles in `apps/support-api/knowledge/`. Tests.
-- [x] **4.1** `ai/` module: provider interface + **Gemini API adapter for Gemma 4** (function calling + JSON fallback, timeout/retry/mapping), prompts (copy from [`08-ai-integration.md`](./08-ai-integration.md)), Zod schemas, validators incl. chat grounding/evidence check. Fake-provider tests.
-- [ ] **4.1b** _(stretch)_ `index` context strategy (select call over the OKF index), an `openai-compatible` provider for local Gemma, and `pnpm kb:eval` (runs `apps/support-api/eval/kb-questions.json` and prints grounded-answer rate, citation accuracy, fallback accuracy, p95 latency). Run `kb:eval` once with a real key before submission and record the numbers in the README.
+- [x] **4.1** `ai/` module: provider interface + **OpenAI-compatible adapter (Vercel AI SDK)** (tool calling + JSON fallback, timeout/retry/mapping), prompts (copy from [`08-ai-integration.md`](./08-ai-integration.md)), Zod schemas, validators incl. chat grounding/evidence check. Fake-provider tests.
+- [ ] **4.1b** _(stretch)_ `index` context strategy (select call over the OKF index), and `pnpm kb:eval` (runs `apps/support-api/eval/kb-questions.json` and prints grounded-answer rate, citation accuracy, fallback accuracy, p95 latency). Run `kb:eval` once with a real key before submission and record the numbers in the README.
 - [x] **4.2** Routes: `classify-ticket`, `generate-response`, `chat` + `aiLimiter`.
 - [x] **4.3** Background classification on ticket create (`runInBackground`), persistence in `ticket_ai_analyses`, included in agent ticket detail.
 - [x] **4.4 Panel** AI panel (analysis, apply, re-run), "Draft reply with AI" in composer, customer "Suggest category & priority", chatbot widget.

@@ -12,7 +12,7 @@ The chatbot and the reply-drafting feature need help content. We use the **simpl
 | **4** | **OKF bundle in git, whole bundle in context (`full`)**                                                                         | Zero retrieval failure modes; deterministic; diff/review in PRs; human _and_ agent readable; model sees links/structure; 256 K window makes it trivial for small corpora | Prompt grows with the corpus                                                                                | **Chosen (default)**                                        |
 | **5** | **OKF progressive disclosure (`index`)**: model/rule selects concepts from `index.md`-style listing, then only those are loaded | Scales to hundreds of articles without vectors; mirrors the OKF design intent (§8 "progressive disclosure")                                                              | One extra model call; selection can miss                                                                    | **Chosen as automatic fallback when #4 exceeds the budget** |
 
-Why this suits Gemma 4 26B A4B: the context window is large (256 K) but only 3.8 B parameters are active, so long, noisy contexts hurt quality and latency. We therefore keep the context **small and structured** (token budget below) and verify answers deterministically ([`08-ai-integration.md`](./08-ai-integration.md) §5.2).
+Why this suits a small model: long, noisy contexts hurt its quality and latency. We therefore keep the context **small and structured** (token budget below) and verify answers deterministically ([`08-ai-integration.md`](./08-ai-integration.md) §5.2).
 
 ## 2. OKF in one page (spec v0.2)
 
@@ -200,11 +200,11 @@ The repository ships a starter bundle covering the PDF's example questions (rese
 
 ## 10. Scripts & env
 
-| Script         | Where                | Purpose                                                                                                                                                                               |
-| -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm kb:lint` | root → `support-api` | validate bundle (rules in §3), print token estimate and chosen strategy; non-zero exit on errors                                                                                      |
-| `pnpm kb:sync` | root → `support-api` | project bundle → `knowledge_base` table                                                                                                                                               |
-| `pnpm kb:eval` | root → `support-api` | run `eval/kb-questions.json` through the current strategy with the real provider; print the §5.3 metrics; exits non-zero below threshold (manual/CI-optional; needs `GEMINI_API_KEY`) |
+| Script         | Where                | Purpose                                                                                                                                                                              |
+| -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm kb:lint` | root → `support-api` | validate bundle (rules in §3), print token estimate and chosen strategy; non-zero exit on errors                                                                                     |
+| `pnpm kb:sync` | root → `support-api` | project bundle → `knowledge_base` table                                                                                                                                              |
+| `pnpm kb:eval` | root → `support-api` | run `eval/kb-questions.json` through the current strategy with the real provider; print the §5.3 metrics; exits non-zero below threshold (manual/CI-optional; needs `MODEL_API_KEY`) |
 
 | Env                        | Default       | Meaning                                                |
 | -------------------------- | ------------- | ------------------------------------------------------ |

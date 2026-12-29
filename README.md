@@ -1,6 +1,6 @@
 # support-system — AI-Powered Customer Support Portal
 
-Customers raise and track support tickets; support agents triage, assign, reply, write internal notes, and resolve them. AI (**Gemma 4 26B A4B** via the **Gemini API**) classifies tickets, drafts replies **for human review** (never auto-sent), and powers a help chatbot that answers only from an **Open Knowledge Format (OKF v0.2)** bundle of Markdown articles placed directly in the model's context.
+Customers raise and track support tickets; support agents triage, assign, reply, write internal notes, and resolve them. AI (**NVIDIA Nemotron 3.5 Lightning** through any OpenAI-compatible API) classifies tickets, drafts replies **for human review** (never auto-sent), and powers a help chatbot that answers only from an **Open Knowledge Format (OKF v0.2)** bundle of Markdown articles placed directly in the model's context.
 
 - **API reference:** [`docs/03-api-reference.md`](./docs/03-api-reference.md)
 - **Postman collection:** [`docs/postman/support-portal.postman_collection.json`](./docs/postman/support-portal.postman_collection.json) (+ [`local.postman_environment.json`](./docs/postman/local.postman_environment.json))
@@ -11,7 +11,7 @@ Customers raise and track support tickets; support agents triage, assign, reply,
 - **Node.js 24+**
 - **pnpm 12** (`corepack enable`)
 - **PostgreSQL 15+** (local Postgres or `docker compose up -d`)
-- **Gemini API key** (`GEMINI_API_KEY`, from Google AI Studio) — optional for non-AI flows; required to call Gemma 4 for classification, draft replies, and chatbot answers
+- **AI API key** (`MODEL_API_KEY`, free from [build.nvidia.com](https://build.nvidia.com)) — optional for non-AI flows; required for classification, draft replies, and chatbot answers. Any OpenAI-compatible host works (see `.env.example`)
 
 ## Quick Start
 
@@ -25,7 +25,7 @@ docker compose up -d
 # 3. Configure the single root .env file
 cp .env.example .env
 # Edit .env: set DB_URL, a 32+ char JWT_SECRET (e.g. `openssl rand -base64 48`),
-# and optionally GEMINI_API_KEY.
+# and optionally MODEL_API_KEY.
 
 # 4. Build shared packages (apps consume packages/*/dist)
 pnpm build:packages
@@ -54,7 +54,7 @@ Created idempotently by `pnpm db:seed` (refuses to run when `NODE_ENV=production
 
 ## AI Integration Summary
 
-> **AI integration.** The portal uses **Gemma 4 26B A4B** (`gemma-4-26b-a4b-it`, Google's open-weight MoE model) through the **Gemini API** (`@google/genai`) behind a provider-agnostic `AiProvider` interface for three features: (1) **ticket triage** — category, priority, summary, and suggested resolution (run automatically in the background on ticket creation and on-demand for agents/customers, never overwriting ticket fields without an agent click); (2) **reply drafting for agents** — excludes internal notes in SQL and inserts a plain-text draft into an editable composer so a human always reviews, edits, and sends manually; (3) **help chatbot** — answers only from an **Open Knowledge Format (OKF v0.2)** Markdown bundle (`apps/support-api/knowledge/`) placed directly in the model's context (`full` strategy, with an `index` progressive-disclosure fallback over `KB_CONTEXT_BUDGET_TOKENS`). Chatbot answers are verified deterministically in code (cited article ids must exist in context and quoted evidence must appear verbatim in the cited article), otherwise the bot returns a safe fallback. All model output is Zod-validated; user input is delimited as untrusted data; failures, timeouts, and upstream 429 rate limits are handled gracefully without blocking ticket workflows. Full details and exact prompts: [`docs/08-ai-integration.md`](./docs/08-ai-integration.md) and [`docs/15-knowledge-okf.md`](./docs/15-knowledge-okf.md).
+> **AI integration.** The portal uses **NVIDIA Nemotron 3.5 Lightning** (`nvidia/nemotron-3.5-lightning-30b-a3b`) through NVIDIA's OpenAI-compatible API, called with the **Vercel AI SDK** behind a provider-agnostic `AiProvider` interface (host and model change in `.env` alone), for three features: (1) **ticket triage** — category, priority, summary, and suggested resolution (run automatically in the background on ticket creation and on-demand for agents/customers, never overwriting ticket fields without an agent click); (2) **reply drafting for agents** — excludes internal notes in SQL and inserts a plain-text draft into an editable composer so a human always reviews, edits, and sends manually; (3) **help chatbot** — answers only from an **Open Knowledge Format (OKF v0.2)** Markdown bundle (`apps/support-api/knowledge/`) placed directly in the model's context (`full` strategy, with an `index` progressive-disclosure fallback over `KB_CONTEXT_BUDGET_TOKENS`). Chatbot answers are verified deterministically in code (cited article ids must exist in context and quoted evidence must appear verbatim in the cited article), otherwise the bot returns a safe fallback. All model output is Zod-validated; user input is delimited as untrusted data; failures, timeouts, and upstream 429 rate limits are handled gracefully without blocking ticket workflows. Full details and exact prompts: [`docs/08-ai-integration.md`](./docs/08-ai-integration.md) and [`docs/15-knowledge-okf.md`](./docs/15-knowledge-okf.md).
 
 ## Security Highlights
 
@@ -118,5 +118,6 @@ AI coding assistants were used during development under the repository owner's d
 
 - **Claude (Sonnet):** initial technical specifications (`docs/`), starter OKF knowledge articles, and frontend UI components.
 - **Gemini (Antigravity):** backend architecture implementation (`@support-system/env`, `@support-system/contracts`, `@support-system/db` schema/migrations/seed, Express 5 REST APIs, DB-backed sessions, idempotency, OKF loader, Gemini/Gemma AI integration, frontend AI panels/chatbot, Postman collection, and automated test suites).
+- **Claude Code (Claude Sonnet 5.6):** moved the AI integration from the Gemini SDK to the Vercel AI SDK with Nemotron 3.5 Lightning, including its tests and docs, and ran the pre-commit project check.
 
 All generated code has been reviewed, verified against automated quality gates, and is explainable by the repository owner.

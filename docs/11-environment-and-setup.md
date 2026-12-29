@@ -5,7 +5,7 @@
 - Node.js 24 (the workspace uses `@types/node@24`; any current LTS/Current that satisfies the dependencies works)
 - pnpm 12 (`packageManager` is pinned to `pnpm@12.11.2`; use Corepack: `corepack enable`)
 - PostgreSQL 15+ (local install **or** the Docker one-liner below)
-- A Gemini API key (`GEMINI_API_KEY`, Google AI Studio) to call Gemma 4 — optional for everything except AI features
+- An AI API key (`MODEL_API_KEY`, e.g. from build.nvidia.com) — optional for everything except AI features
 
 ## 2. First-time setup
 
@@ -19,7 +19,7 @@ docker run --name support-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=suppor
 
 # 2) Backend env
 cp apps/support-api/.env.example apps/support-api/.env
-#   edit: DATABASE_URL, JWT_SECRET, GEMINI_API_KEY
+#   edit: DATABASE_URL, JWT_SECRET, MODEL_API_KEY
 
 # 3) Frontend env
 cp apps/support-panel/.env.example apps/support-panel/.env
@@ -54,32 +54,32 @@ Demo accounts (created by seed; **development only**; the script prints the shar
 
 All server/CLI workspaces (`support-api`, `@support-system/db`) load the single repository-root `.env` via `@support-system/env` (`t3-env` + Zod). `support-panel` reads `VITE_*` variables from the same root `.env` (`envDir: '../..'` in `vite.config.ts`). Canonical database variable name: **`DB_URL`** (and optional `TEST_DB_URL` for isolated test runs). See root `.env.example` for the complete list.
 
-| Variable                                        |                 Req?                 | Default                 | Notes                                                                               |
-| ----------------------------------------------- | :----------------------------------: | ----------------------- | ----------------------------------------------------------------------------------- |
-| `NODE_ENV`                                      |                                      | `development`           | `development` \| `production` \| `test`                                             |
-| `PORT`                                          |                                      | `4000`                  |                                                                                     |
-| `HOST`                                          |                                      | `localhost`             | use `0.0.0.0` in containers                                                         |
-| `CLIENT_URL`                                    |                                      | `http://localhost:3000` | the **only** allowed CORS origin                                                    |
-| `LOG_LEVEL`                                     |                                      | `info`                  | `info` \| `error`                                                                   |
-| `SERVICE_NAME` / `SERVICE_VERSION`              |                                      | `support-api` / `1.0.0` | log resource attributes                                                             |
-| `COMMIT_SHA` / `REGION` / `INSTANCE_ID`         |                                      | —                       | optional log attributes                                                             |
-| `DATABASE_URL`                                  | **✔** (make required outside `test`) | —                       | `postgresql://user:pass@host:5432/db`                                               |
-| `JWT_SECRET`                                    |                **✔**                 | —                       | ≥ 32 chars; `openssl rand -base64 48`                                               |
-| `JWT_EXPIRES_IN`                                |                                      | `8h`                    | any `jsonwebtoken` duration                                                         |
-| `BCRYPT_ROUNDS`                                 |                                      | `12`                    | 10–14; tests may use 4                                                              |
-| `AI_ENABLED`                                    |                                      | `true`                  | `false` disables AI features cleanly                                                |
-| `AI_PROVIDER`                                   |                                      | `gemini`                | `gemini` (Gemini API); `openai-compatible` (local Ollama/vLLM) is a stretch adapter |
-| `GEMINI_API_KEY`                                |                for AI                | —                       | Google AI Studio key; never log, never commit                                       |
-| `AI_MODEL`                                      |                                      | `gemma-4-26b-a4b-it`    | one model for all AI features (verify id in Gemini API docs)                        |
-| `AI_BASE_URL`                                   |     only for `openai-compatible`     | —                       | e.g. `http://localhost:11434/v1`                                                    |
-| `AI_TIMEOUT_MS`                                 |                                      | `20000`                 | per provider call                                                                   |
-| `AI_RATE_LIMIT_MAX` / `AI_RATE_LIMIT_WINDOW_MS` |                                      | `20` / `300000`         | per-user limiter (the free Gemini tier also rate-limits upstream)                   |
-| `KB_DIR`                                        |                                      | `./knowledge`           | OKF bundle root (relative to `apps/support-api`)                                    |
-| `KB_STRATEGY`                                   |                                      | `auto`                  | `auto` \| `full` \| `index` — [`15-knowledge-okf.md`](./15-knowledge-okf.md) §5     |
-| `KB_CONTEXT_BUDGET_TOKENS`                      |                                      | `16000`                 | max estimated knowledge tokens per prompt                                           |
-| `KB_WATCH`                                      |                                      | `false`                 | dev-only bundle hot reload                                                          |
-| `UPLOAD_DIR`                                    |                                      | `./uploads`             | relative to `apps/support-api`                                                      |
-| `MAX_UPLOAD_BYTES`                              |                                      | `5242880`               | 5 MB                                                                                |
+| Variable                                        |                 Req?                 | Default                 | Notes                                                                           |
+| ----------------------------------------------- | :----------------------------------: | ----------------------- | ------------------------------------------------------------------------------- |
+| `NODE_ENV`                                      |                                      | `development`           | `development` \| `production` \| `test`                                         |
+| `PORT`                                          |                                      | `4000`                  |                                                                                 |
+| `HOST`                                          |                                      | `localhost`             | use `0.0.0.0` in containers                                                     |
+| `CLIENT_URL`                                    |                                      | `http://localhost:3000` | the **only** allowed CORS origin                                                |
+| `LOG_LEVEL`                                     |                                      | `info`                  | `info` \| `error`                                                               |
+| `SERVICE_NAME` / `SERVICE_VERSION`              |                                      | `support-api` / `1.0.0` | log resource attributes                                                         |
+| `COMMIT_SHA` / `REGION` / `INSTANCE_ID`         |                                      | —                       | optional log attributes                                                         |
+| `DATABASE_URL`                                  | **✔** (make required outside `test`) | —                       | `postgresql://user:pass@host:5432/db`                                           |
+| `JWT_SECRET`                                    |                **✔**                 | —                       | ≥ 32 chars; `openssl rand -base64 48`                                           |
+| `JWT_EXPIRES_IN`                                |                                      | `8h`                    | any `jsonwebtoken` duration                                                     |
+| `BCRYPT_ROUNDS`                                 |                                      | `12`                    | 10–14; tests may use 4                                                          |
+| `AI_ENABLED`                                    |                                      | `true`                  | `false` disables AI features cleanly                                            |
+| `AI_BASE_URL`                                   |                for AI                | —                       | any OpenAI-compatible base URL                                                  |
+| `MODEL_API_KEY`                                 |                for AI                | —                       | key for that host; never log, never commit                                      |
+| `AI_MODEL`                                      |                for AI                | —                       | model id on that host                                                           |
+| `AI_EXTRA_BODY`                                 |                                      | —                       | JSON object merged into each request (e.g. turns reasoning off)                 |
+| `AI_TIMEOUT_MS`                                 |                                      | `30000`                 | per AI call, retries included                                                   |
+| `AI_RATE_LIMIT_MAX` / `AI_RATE_LIMIT_WINDOW_MS` |                                      | `20` / `300000`         | per-user limiter (free hosts also rate-limit upstream)                          |
+| `KB_DIR`                                        |                                      | `./knowledge`           | OKF bundle root (relative to `apps/support-api`)                                |
+| `KB_STRATEGY`                                   |                                      | `auto`                  | `auto` \| `full` \| `index` — [`15-knowledge-okf.md`](./15-knowledge-okf.md) §5 |
+| `KB_CONTEXT_BUDGET_TOKENS`                      |                                      | `16000`                 | max estimated knowledge tokens per prompt                                       |
+| `KB_WATCH`                                      |                                      | `false`                 | dev-only bundle hot reload                                                      |
+| `UPLOAD_DIR`                                    |                                      | `./uploads`             | relative to `apps/support-api`                                                  |
+| `MAX_UPLOAD_BYTES`                              |                                      | `5242880`               | 5 MB                                                                            |
 
 The checked-in `.env.example` currently lists only the scaffold variables; **extend it** with the rows above (placeholders only, never real secrets) when you add them to `environment.ts` — keep the two in sync.
 
@@ -171,6 +171,6 @@ pnpm --filter support-api start  # node --enable-source-maps dist/server.js
 | `pnpm install` refuses a very new package                | `minimumReleaseAge` policy — choose an older version, don't disable it                                                       |
 | Native module build error                                | use pure-JS alternative (`bcryptjs`), native builds are blocked by `allowBuilds`                                             |
 | Route not found after adding a panel route               | save the file / run `pnpm --filter support-panel generate-routes`                                                            |
-| AI endpoints return 502 "not configured"                 | `GEMINI_API_KEY` missing or `AI_ENABLED=false`                                                                               |
-| AI calls fail with 429 quickly                           | Gemini free-tier quota; wait, or lower usage / use a paid key; the API already retries with backoff                          |
+| AI endpoints return 502 "not configured"                 | `MODEL_API_KEY`, `AI_BASE_URL` or `AI_MODEL` missing, or `AI_ENABLED=false`                                                  |
+| AI calls fail with 429 quickly                           | The host's free-tier limit; wait, lower usage, or switch host; the API already retries with backoff                          |
 | Chatbot always answers the fallback                      | bundle failed to load (check boot log `knowledge`), `KB_DIR` wrong, or articles are `draft`/`deprecated`; run `pnpm kb:lint` |

@@ -5,15 +5,15 @@ Source: "Machine Test: AI-Powered Customer Support Portal" (assessment PDF). Thi
 - **Assessment duration:** 8–10 hours. **Deadline: 29-12-2026 before 6:00 PM.**
 - **Stack mandated by the PDF → what we use**
 
-| PDF says                     | We use                                                                                                                                           |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| React.js / Next.js           | React 19 (Vite SPA) + TanStack Router/Query + Tailwind v4                                                                                        |
-| Node.js + Express.js         | Node 24 + Express 5 (TypeScript)                                                                                                                 |
-| MySQL / PostgreSQL / MongoDB | PostgreSQL + Drizzle ORM                                                                                                                         |
-| REST API                     | REST, JSON, `/api/...`                                                                                                                           |
-| JWT                          | JWT (HS256) Bearer tokens                                                                                                                        |
-| OpenAI / Gemini / Claude     | **Gemma 4 26B A4B through the Gemini API** (`@google/genai`), behind a provider interface — see [`08-ai-integration.md`](./08-ai-integration.md) |
-| JavaScript / TypeScript      | TypeScript (strict)                                                                                                                              |
+| PDF says                     | We use                                                                                                                                                                                                                                 |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| React.js / Next.js           | React 19 (Vite SPA) + TanStack Router/Query + Tailwind v4                                                                                                                                                                              |
+| Node.js + Express.js         | Node 24 + Express 5 (TypeScript)                                                                                                                                                                                                       |
+| MySQL / PostgreSQL / MongoDB | PostgreSQL + Drizzle ORM                                                                                                                                                                                                               |
+| REST API                     | REST, JSON, `/api/...`                                                                                                                                                                                                                 |
+| JWT                          | JWT (HS256) Bearer tokens                                                                                                                                                                                                              |
+| OpenAI / Gemini / Claude     | **Nemotron 3.5 Lightning through an OpenAI-compatible API** (Vercel AI SDK). Any model is acceptable; what is assessed is how well it is used (owner, 2026-12-30) — see [`08-ai-integration.md`](./08-ai-integration.md) §1.2 and D-31 |
+| JavaScript / TypeScript      | TypeScript (strict)                                                                                                                                                                                                                    |
 
 ## 1. Roles
 
